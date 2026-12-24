@@ -1,0 +1,253 @@
+package gpusched
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	v1 "k8s.io/api/core/v1"
+	corev1helpers "k8s.io/component-helpers/scheduling/corev1"
+	"k8s.io/component-helpers/scheduling/corev1/nodeaffinity"
+	fwk "k8s.io/kube-scheduler/framework"
+
+	"gpu-scheduler/pkg/planner"
+)
+
+// GeneratePlacements propone los racks donde kube-scheduler intentará colocar
+// el gang. Sustituye a TopologyPlacementGenerator, que solo admite topología
+// obligatoria y sin ella trata el clúster como un único conjunto.
+func (pl *Plugin) GeneratePlacements(_ context.Context, _ fwk.PodGroupCycleState, pg fwk.PodGroupInfo, parent *fwk.Placement) (*fwk.GeneratePlacementsResult, *fwk.Status) {
+	pods := pg.GetUnscheduledPods()
+	if pg.GetPodGroup() == nil || len(pods) == 0 {
+		return &fwk.GeneratePlacementsResult{Placements: []*fwk.Placement{parent}}, nil
+	}
+	group := pg.GetPodGroup()
+	key := groupKey(group.Namespace, group.Name)
+
+	groupState, err := pl.handle.SnapshotSharedLister().PodGroupStates().Get(group.Namespace, group.Name)
+	if err != nil {
+		return nil, fwk.AsStatus(err)
+	}
+	gang := planner.Gang{Min: 1}
+	if g := group.Spec.SchedulingPolicy.Gang; g != nil {
+		gang.Min = max(int(g.MinCount)-groupState.ScheduledPodsCount(), 1)
+	}
+	for _, p := range pods {
+		gang.Requests = append(gang.Requests, pl.request(p))
+	}
+
+	label, required := pl.args.RackLabel, false
+	if c := group.Spec.SchedulingConstraints; c != nil && len(c.Topology) > 0 {
+		label, required = c.Topology[0].Key, true
+	}
+	domain, err := pl.requiredDomain(label, required, groupState.ScheduledPods())
+	if err != nil {
+		return nil, fwk.AsStatus(err)
+	}
+
+	byName := make(map[string]fwk.NodeInfo, len(parent.Nodes))
+	byRack := map[string][]fwk.NodeInfo{}
+	var inventory, unreserved []planner.Node
+	for _, n := range parent.Nodes {
+		node := n.Node()
+		rack, ok := node.Labels[label]
+		if required && (!ok || (domain != "" && rack != domain)) {
+			continue
+		}
+		if !ok {
+			rack = "sin-rack/" + node.Name
+		}
+		byRack[rack] = append(byRack[rack], n)
+		capacity := n.GetAllocatable().GetScalarResources()[pl.resource]
+		if capacity == 0 || !pl.eligible(pods, node) {
+			continue
+		}
+		byName[node.Name] = n
+		p := planner.Node{
+			Name: node.Name, Rack: rack, Capacity: capacity,
+			Free: capacity - n.GetRequested().GetScalarResources()[pl.resource],
+		}
+		inventory = append(inventory, p)
+		if _, blocked := pl.reservation.blocks(pods[0], node.Name); !blocked {
+			unreserved = append(unreserved, p)
+		}
+	}
+
+	if slices.Max(gang.Requests) == 0 {
+		if !required {
+			return &fwk.GeneratePlacementsResult{Placements: []*fwk.Placement{parent}}, nil
+		}
+		var out []*fwk.Placement
+		for rack, nodes := range byRack {
+			out = append(out, &fwk.Placement{Name: rack, Nodes: nodes})
+		}
+		return &fwk.GeneratePlacementsResult{Placements: out}, nil
+	}
+
+	withinQuota, err := pl.gangWithinQuota(group.Namespace, gang)
+	if err != nil {
+		return nil, fwk.AsStatus(err)
+	}
+	var out []*fwk.Placement
+	if withinQuota {
+		opts := planner.Options{SingleRack: required}
+		if !required {
+			opts.Limit = pl.args.MaxPlacements
+		}
+		for _, c := range planner.Candidates(unreserved, gang, opts) {
+			p := &fwk.Placement{Name: c.Name()}
+			for _, name := range c.Nodes {
+				p.Nodes = append(p.Nodes, byName[name])
+			}
+			out = append(out, p)
+		}
+		if len(out) == 0 {
+			pl.maybeReserve(key, group.CreationTimestamp.Time, priority(pods[0]), inventory, gang, required)
+		}
+	} else {
+		pl.reservation.release(key, "gang bloqueado por cuota")
+	}
+
+	// Aunque ya se sepa que no cabe, el rechazo tiene que salir de Filter: si
+	// ningún pod llega a PreFilter, el PodGroupPostFilter de DynamicResources
+	// devuelve error (1.37.4) y DefaultPreemption no llega a ejecutarse.
+	//
+	// Cuando sí hay candidatos, el clúster entero cubre lo que el planificador no
+	// mira: CPU, afinidad entre pods y demás filtros.
+	if !required {
+		return &fwk.GeneratePlacementsResult{Placements: append(out, &fwk.Placement{Name: "clúster", Nodes: parent.Nodes})}, nil
+	}
+	if len(out) == 0 {
+		for _, rack := range slices.Sorted(maps.Keys(byRack)) {
+			out = append(out, &fwk.Placement{Name: rack, Nodes: byRack[rack]})
+		}
+	}
+	if len(out) == 0 {
+		return nil, fwk.NewStatus(fwk.Unschedulable, "ningún nodo tiene la etiqueta "+label)
+	}
+	return &fwk.GeneratePlacementsResult{Placements: out}, nil
+}
+
+func (pl *Plugin) requiredDomain(label string, required bool, scheduled []*v1.Pod) (string, error) {
+	if !required {
+		return "", nil
+	}
+	domain := ""
+	for _, p := range scheduled {
+		n, err := pl.handle.SnapshotSharedLister().NodeInfos().Get(p.Spec.NodeName)
+		if err != nil {
+			return "", err
+		}
+		d := n.Node().Labels[label]
+		if d == "" || (domain != "" && d != domain) {
+			return "", fmt.Errorf("los pods ya colocados del gang no comparten %s", label)
+		}
+		domain = d
+	}
+	return domain, nil
+}
+
+// eligible descarta nodos que ningún pod del gang podría usar, para no
+// proponerlos ni reservarlos.
+func (pl *Plugin) eligible(pods []*v1.Pod, node *v1.Node) bool {
+	if node.Spec.Unschedulable {
+		return false
+	}
+	return slices.ContainsFunc(pods, func(p *v1.Pod) bool {
+		if ok, err := nodeaffinity.GetRequiredNodeAffinity(p).Match(node); err != nil || !ok {
+			return false
+		}
+		_, untolerated := corev1helpers.FindMatchingUntoleratedTaint(pl.logger, node.Spec.Taints, p.Spec.Tolerations, func(t *v1.Taint) bool {
+			return t.Effect == v1.TaintEffectNoSchedule || t.Effect == v1.TaintEffectNoExecute
+		}, false)
+		return !untolerated
+	})
+}
+
+// gangWithinQuota evita reservar nodos para un gang que la cuota impediría usar.
+// Quien aplica la cuota es Filter.
+func (pl *Plugin) gangWithinQuota(namespace string, gang planner.Gang) (bool, error) {
+	team := pl.team(namespace)
+	if team.GPULimit == nil {
+		return true, nil
+	}
+	used, err := pl.used(team)
+	if err != nil {
+		return false, err
+	}
+	for _, r := range slices.Sorted(slices.Values(gang.Requests))[:min(gang.Min, len(gang.Requests))] {
+		used += r
+	}
+	return used <= *team.GPULimit, nil
+}
+
+func (pl *Plugin) maybeReserve(key string, created time.Time, prio int32, inventory []planner.Node, gang planner.Gang, required bool) {
+	if pl.args.ReserveAfter.Duration == 0 || now().Sub(created) < pl.args.ReserveAfter.Duration {
+		return
+	}
+	if held := pl.reservation.nodesFor(key); held != nil {
+		usable := 0
+		for _, n := range inventory {
+			if held.Has(n.Name) {
+				usable++
+			}
+		}
+		if usable == held.Len() {
+			return
+		}
+		pl.reservation.release(key, "un nodo reservado ya no sirve")
+	}
+	if !pl.reservation.canReserve(key, prio) {
+		return
+	}
+	if nodes := planner.Reserve(inventory, gang, required); nodes != nil {
+		pl.reservation.reserve(key, prio, nodes)
+	}
+}
+
+// ScorePlacement devuelve un coste: primero racks usados y después GPUs que
+// quedarían libres en ellos. NormalizePlacementScore lo convierte en nota.
+func (pl *Plugin) ScorePlacement(_ context.Context, _ fwk.PlacementCycleState, pg fwk.PodGroupInfo, placement *fwk.PodGroupAssignments) (int64, *fwk.Status) {
+	label := pl.args.RackLabel
+	rackOf := make(map[string]string, len(placement.Nodes))
+	free := map[string]int64{}
+	for _, n := range placement.Nodes {
+		rack, ok := n.Node().Labels[label]
+		if !ok {
+			rack = "sin-rack/" + n.Node().Name
+		}
+		rackOf[n.Node().Name] = rack
+		free[rack] += n.GetAllocatable().GetScalarResources()[pl.resource] - n.GetRequested().GetScalarResources()[pl.resource]
+	}
+	used := map[string]bool{}
+	var left int64
+	for _, a := range placement.ProposedAssignments {
+		rack := rackOf[a.GetNodeName()]
+		if !used[rack] {
+			used[rack] = true
+			left += free[rack]
+		}
+		left -= pl.request(a.GetPod())
+	}
+	return int64(len(used))*1_000_000 + left, nil
+}
+
+func (pl *Plugin) PlacementScoreExtensions() fwk.PlacementScoreExtensions { return pl }
+
+// NormalizePlacementScore puntúa por posición y no en proporción al coste: al
+// escalar, el número de racks taparía las diferencias de fragmentación.
+func (pl *Plugin) NormalizePlacementScore(_ context.Context, _ fwk.PodGroupCycleState, _ fwk.PodGroupInfo, scores []fwk.PlacementScore) *fwk.Status {
+	costs := make([]int64, len(scores))
+	for i, s := range scores {
+		costs[i] = s.Score
+	}
+	slices.Sort(costs)
+	costs = slices.Compact(costs)
+	for i := range scores {
+		pos, _ := slices.BinarySearch(costs, scores[i].Score)
+		scores[i].Score = fwk.MaxScore - fwk.MaxScore*int64(pos)/int64(len(costs))
+	}
+	return nil
+}

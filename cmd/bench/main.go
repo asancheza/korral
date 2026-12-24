@@ -1,0 +1,197 @@
+// bench compara el plugin con kube-scheduler sobre la misma carga, contra un
+// API server real y nodos simulados.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"math"
+	"math/rand/v2"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"gpu-scheduler/internal/harness"
+)
+
+type variant struct {
+	name, config, gates string
+	args                map[string]any
+	// rackConstraint exige un rack a los gangs que caben en uno: es la única
+	// forma de pedir topología al scheduler in-tree.
+	rackConstraint bool
+}
+
+var equalTeams = []any{
+	map[string]any{"name": "research", "namespaces": []any{"research"}},
+	map[string]any{"name": "product", "namespaces": []any{"product"}},
+}
+
+var variants = []variant{
+	{name: "default", config: "config/default.yaml"},
+	{name: "gang", config: "config/default.yaml", gates: harness.Gates},
+	{name: "gang-packed", config: "config/packed.yaml", gates: harness.Gates},
+	{name: "gang-packed-rack", config: "config/packed.yaml", gates: harness.Gates, rackConstraint: true},
+	{name: "plugin-noreserve", config: "config/plugin.yaml", gates: harness.Gates,
+		args: map[string]any{"teams": equalTeams, "reserveAfter": "0s"}},
+	{name: "plugin", config: "config/plugin.yaml", gates: harness.Gates,
+		args: map[string]any{"teams": equalTeams, "reserveAfter": "20s", "reservationTTL": "60s"}},
+}
+
+const (
+	racks, nodesPerRack, gpusPerNode = 8, 8, 8
+	rackGPUs                         = nodesPerRack * gpusPerNode
+	totalGPUs                        = racks * rackGPUs
+)
+
+type job struct {
+	harness.Job
+	Arrival, Duration time.Duration
+}
+
+func (j job) gpus() int { return j.Pods * int(j.GPUs) }
+
+// workload genera la carga. Depende solo de la semilla, el número de trabajos y
+// la carga ofrecida (1 = lo que el clúster absorbería sin desperdiciar nada).
+func workload(seed uint64, n int, load float64) []job {
+	r := rand.New(rand.NewPCG(seed, 0))
+	shapes := []struct {
+		p    float64
+		pods int
+		gpus int64
+	}{{.12, 1, 1}, {.12, 1, 2}, {.11, 1, 4}, {.25, 1, 8}, {.15, 2, 8}, {.12, 4, 8}, {.08, 8, 8}, {.05, 16, 8}}
+	jobs := make([]job, n)
+	var work float64
+	for i := range jobs {
+		x := r.Float64()
+		shape := shapes[len(shapes)-1]
+		for _, s := range shapes {
+			if x < s.p {
+				shape = s
+				break
+			}
+			x -= s.p
+		}
+		ns := "research"
+		if r.Float64() < 0.3 {
+			ns = "product"
+		}
+		d := min(max(10*math.Exp(0.6*r.NormFloat64()), 4), 40)
+		jobs[i] = job{
+			Job:      harness.Job{Name: fmt.Sprintf("j%04d", i), Namespace: ns, Pods: shape.pods, GPUs: shape.gpus},
+			Duration: time.Duration(d * float64(time.Second)),
+		}
+		work += d * float64(jobs[i].gpus())
+	}
+	gap := work / (totalGPUs * load) / float64(n)
+	var at float64
+	for i := range jobs {
+		jobs[i].Arrival = time.Duration(at * float64(time.Second))
+		at += r.ExpFloat64() * gap
+	}
+	return jobs
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
+	kubeconfig := fs.String("kubeconfig", ".kwok/kubeconfig", "kubeconfig del clúster")
+	out := fs.String("out", "results", "directorio de resultados")
+	only := fs.String("variants", "", "variantes separadas por comas; vacío = todas")
+	var err error
+	switch os.Args[1] {
+	case "run":
+		seeds := fs.String("seeds", "1,2,3", "semillas")
+		n := fs.Int("jobs", 240, "trabajos por ejecución")
+		load := fs.Float64("load", 1.1, "carga ofrecida")
+		fs.Parse(os.Args[2:])
+		err = runAll(ctx, *kubeconfig, *out, pick(*only), *seeds, *n, *load)
+	case "scale":
+		nodes := fs.Int("nodes", 1000, "nodos")
+		gangs := fs.Int("gangs", 1500, "gangs de 4 pods × 1 GPU")
+		fs.Parse(os.Args[2:])
+		err = scaleAll(ctx, *kubeconfig, *out, pick(*only), *nodes, *gangs)
+	case "report":
+		fs.Parse(os.Args[2:])
+		err = report(*out)
+	default:
+		usage()
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+func usage() {
+	fmt.Fprintln(os.Stderr, "uso: bench run|scale|report [opciones]")
+	os.Exit(2)
+}
+
+func pick(names string) []variant {
+	if names == "" {
+		return variants
+	}
+	var out []variant
+	for _, name := range strings.Split(names, ",") {
+		found := false
+		for _, v := range variants {
+			if v.name == name {
+				out, found = append(out, v), true
+			}
+		}
+		if !found {
+			fmt.Fprintf(os.Stderr, "variante desconocida %q\n", name)
+			os.Exit(2)
+		}
+	}
+	return out
+}
+
+func runAll(ctx context.Context, kubeconfig, out string, vs []variant, seeds string, n int, load float64) error {
+	c, err := harness.Connect(kubeconfig)
+	if err != nil {
+		return err
+	}
+	for i, s := range strings.Split(seeds, ",") {
+		seed, err := strconv.ParseUint(s, 10, 64)
+		if err != nil {
+			return err
+		}
+		// Se rota el orden para que un clúster que se degrade con el tiempo no
+		// perjudique siempre a la misma variante.
+		for k := range vs {
+			v := vs[(k+i)%len(vs)]
+			res, err := run(ctx, c, v, seed, workload(seed, n, load), out)
+			if err != nil {
+				return fmt.Errorf("%s, semilla %d: %w", v.name, seed, err)
+			}
+			if err := save(filepath.Join(out, fmt.Sprintf("run-%s-%d.json", v.name, seed)), res); err != nil {
+				return err
+			}
+			fmt.Printf("%-17s semilla %d: útil %.1f%%, espera media %.1fs, sin terminar %d\n",
+				v.name, seed, 100*res.UsefulUtilization, res.WaitAll.Mean, res.Unfinished)
+		}
+	}
+	return c.Reset(ctx)
+}
+
+func save(path string, v any) error {
+	raw, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(raw, '\n'), 0o644)
+}

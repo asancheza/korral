@@ -1,0 +1,17 @@
+# kube-scheduler sin plugins externos, ajustado para compactar GPUs.
+apiVersion: kubescheduler.config.k8s.io/v1
+kind: KubeSchedulerConfiguration
+leaderElection:
+  leaderElect: false
+profiles:
+  - schedulerName: default-scheduler
+    plugins:
+      score:
+        enabled: [{name: NodeResourcesFit, weight: 10}]
+        disabled: [{name: NodeResourcesFit}]
+    pluginConfig:
+      - name: NodeResourcesFit
+        args:
+          scoringStrategy:
+            type: MostAllocated
+            resources: [{name: nvidia.com/gpu, weight: 1}]

@@ -1,0 +1,7 @@
+# kube-scheduler de fábrica.
+apiVersion: kubescheduler.config.k8s.io/v1
+kind: KubeSchedulerConfiguration
+leaderElection:
+  leaderElect: false
+profiles:
+  - schedulerName: default-scheduler

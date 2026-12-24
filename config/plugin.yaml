@@ -1,0 +1,42 @@
+# Plugin completo. Los gates GenericWorkload y TopologyAwareWorkloadScheduling
+# se pasan por línea de comandos.
+apiVersion: kubescheduler.config.k8s.io/v1
+kind: KubeSchedulerConfiguration
+leaderElection:
+  leaderElect: false
+profiles:
+  - schedulerName: default-scheduler
+    plugins:
+      queueSort:
+        enabled: [{name: GPUScheduling}]
+        disabled: [{name: PrioritySort}]
+      preFilter:
+        enabled: [{name: GPUScheduling}]
+      filter:
+        enabled: [{name: GPUScheduling}]
+      preScore:
+        enabled: [{name: GPUScheduling}]
+      score:
+        enabled: [{name: GPUScheduling, weight: 10}]
+      postBind:
+        enabled: [{name: GPUScheduling}]
+      placementGenerate:
+        enabled: [{name: GPUScheduling}]
+        disabled: [{name: TopologyPlacementGenerator}]
+      placementScore:
+        # Primero cuántos pods entran; entre iguales decide GPUScheduling.
+        enabled:
+          - {name: PodGroupPodsCount, weight: 100}
+          - {name: GPUScheduling, weight: 1}
+        disabled: [{name: "*"}]
+    pluginConfig:
+      - name: GPUScheduling
+        args:
+          resource: nvidia.com/gpu
+          rackLabel: topology.kubernetes.io/rack
+          maxPlacements: 3
+          reserveAfter: 5m
+          reservationTTL: 30m
+          teams:
+            - {name: research, namespaces: [research], weight: 2, gpuLimit: 256}
+            - {name: product, namespaces: [product], weight: 1}

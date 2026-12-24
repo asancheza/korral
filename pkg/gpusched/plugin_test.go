@@ -1,0 +1,131 @@
+package gpusched
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	v1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/klog/v2"
+	fwk "k8s.io/kube-scheduler/framework"
+)
+
+func TestParseArgs(t *testing.T) {
+	for name, tc := range map[string]struct{ raw, err string }{
+		"válidos":              {`{"teams":[{"name":"a","namespaces":["x"],"gpuLimit":0}]}`, ""},
+		"campo mal escrito":    {`{"teams":[{"name":"a","namespaces":["x"],"gpulimits":8}]}`, "unknown field"},
+		"namespace repetido":   {`{"teams":[{"name":"a","namespaces":["x"]},{"name":"b","namespaces":["x"]}]}`, "más de un equipo"},
+		"peso negativo":        {`{"teams":[{"name":"a","namespaces":["x"],"weight":-1}]}`, "weight"},
+		"reserva sin duración": {`{"reserveAfter":"1m","reservationTTL":"0s"}`, "reservationTTL"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := parseArgs(&runtime.Unknown{Raw: []byte(tc.raw)})
+			if (err == nil) != (tc.err == "") || err != nil && !strings.Contains(err.Error(), tc.err) {
+				t.Errorf("error %v, se esperaba %q", err, tc.err)
+			}
+		})
+	}
+}
+
+// Un equipo que encola mucho de golpe no retrasa al que llega después, y con
+// peso doble recibe el doble.
+func TestFairQueueReparto(t *testing.T) {
+	q := newFairQueue()
+	type item struct {
+		team *Team
+		tag  float64
+	}
+	heavy, light := &Team{Name: "heavy", Weight: 2}, &Team{Name: "light", Weight: 1}
+	var items []item
+	for _, team := range []*Team{heavy, light} {
+		for i := range 30 {
+			items = append(items, item{team, q.tag(fmt.Sprint(team.Name, i), team, 8)})
+		}
+	}
+	slices.SortStableFunc(items, func(a, b item) int { return int(a.tag - b.tag) })
+	n := 0
+	for _, it := range items[:15] {
+		if it.team == heavy {
+			n++
+		}
+	}
+	if n != 10 {
+		t.Errorf("heavy ocupa %d de los 15 primeros, se esperaban 10", n)
+	}
+}
+
+func TestFairQueueEtiqueta(t *testing.T) {
+	q := newFairQueue()
+	a, b := &Team{Name: "a", Weight: 1}, &Team{Name: "b", Weight: 1}
+	first, second := q.tag("a1", a, 8), q.tag("a2", a, 8)
+	if q.tag("a1", a, 8) != first {
+		t.Error("la etiqueta cambió al consultarla otra vez")
+	}
+	// Un equipo inactivo no acumula crédito por el tiempo que no pidió nada.
+	q.admitted("a2")
+	if got := q.tag("b1", b, 8); got != second {
+		t.Errorf("etiqueta de b = %v, se esperaba el tiempo virtual %v", got, second)
+	}
+}
+
+func testPod(name string, prio int32) *v1.Pod {
+	return &v1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns", UID: types.UID(name)},
+		Spec:       v1.PodSpec{Priority: &prio},
+	}
+}
+
+func TestReservas(t *testing.T) {
+	var woken []string
+	r := newReservations(time.Hour, klog.Background(), func(pods map[string]*v1.Pod) {
+		for _, p := range pods {
+			woken = append(woken, p.Name)
+		}
+	})
+	r.reserve("gang/ns/g", 5, []string{"n1"})
+
+	if _, blocked := r.blocks(testPod("igual", 5), "n1"); !blocked {
+		t.Error("un pod de igual prioridad debe respetar la reserva")
+	}
+	if _, blocked := r.blocks(testPod("alto", 6), "n1"); blocked {
+		t.Error("un pod de mayor prioridad debe ignorarla")
+	}
+	if _, blocked := r.blocks(testPod("otro-nodo", 5), "n2"); blocked {
+		t.Error("n2 no está reservado")
+	}
+	group := "g"
+	own := testPod("propio", 5)
+	own.Spec.SchedulingGroup = &v1.PodSchedulingGroup{PodGroupName: &group}
+	if _, blocked := r.blocks(own, "n1"); blocked {
+		t.Error("el dueño no puede quedar bloqueado")
+	}
+	if r.canReserve("gang/ns/otro", 5) || !r.canReserve("gang/ns/otro", 6) {
+		t.Error("solo una prioridad mayor puede sustituir la reserva")
+	}
+
+	r.expire("gang/ns/g")
+	if !slices.Equal(woken, []string{"igual"}) {
+		t.Errorf("despertados %v, se esperaba solo el pod bloqueado", woken)
+	}
+	if r.canReserve("gang/ns/g", 5) || !r.canReserve("gang/ns/otro", 5) {
+		t.Error("tras caducar, el gang cede el turno a otros")
+	}
+}
+
+// Con escala lineal, un rack con 0 GPUs sobrantes y otro con 48 sacarían la
+// misma nota en cuanto hubiera un candidato de varios racks.
+func TestNormalizePlacementScore(t *testing.T) {
+	scores := []fwk.PlacementScore{{Score: 8_000_010}, {Score: 1_000_048}, {Score: 1_000_000}, {Score: 1_000_048}}
+	if s := (&Plugin{}).NormalizePlacementScore(t.Context(), nil, nil, scores); !s.IsSuccess() {
+		t.Fatal(s)
+	}
+	best, mid, worst := scores[2].Score, scores[1].Score, scores[0].Score
+	if best != fwk.MaxScore || mid >= best || worst >= mid || worst < 0 || scores[3].Score != mid {
+		t.Errorf("notas %v", scores)
+	}
+}
