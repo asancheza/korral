@@ -86,7 +86,10 @@ func fakePlugin(t testing.TB, args string, nodes int) (*Plugin, *fakeHandle) {
 			Status:     v1.NodeStatus{Allocatable: v1.ResourceList{v1.ResourceName(a.Resource): resource.MustParse("8"), v1.ResourcePods: resource.MustParse("110")}},
 		})
 	}
-	return newPlugin(a, h, klog.Background()), h
+	pl := newPlugin(a, h, klog.Background())
+	// No timers: they would run in the middle of a later test.
+	pl.wake.late = true
+	return pl, h
 }
 
 func (h *fakeHandle) pod(t testing.TB, namespace, name string, gpus int64) *v1.Pod {
