@@ -1,0 +1,11 @@
+{
+  "Variant": "plugin",
+  "Seed": 1,
+  "Research": 0.46581821491015624,
+  "Product": 0.4650353594886722,
+  "Queued": {
+    "product": 383,
+    "research": 342
+  },
+  "Restarts": 0
+}

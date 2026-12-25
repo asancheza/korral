@@ -1,0 +1,8 @@
+{
+  "Variant": "kai",
+  "Nodes": 1000,
+  "Pods": 6000,
+  "Seconds": 36.129443125,
+  "PodsPerSecond": 166.0695399937748,
+  "SchedulerCPUSecs": 82.110252
+}

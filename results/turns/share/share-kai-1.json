@@ -1,0 +1,11 @@
+{
+  "Variant": "kai",
+  "Seed": 1,
+  "Research": 0.4738561458511719,
+  "Product": 0.4729107101566409,
+  "Queued": {
+    "product": 370,
+    "research": 376
+  },
+  "Restarts": 0
+}

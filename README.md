@@ -16,7 +16,7 @@ on it (`PodGroup`, `scheduling.k8s.io/v1beta1`) and adds:
 |---|---|---|
 | All-or-nothing gangs | Yes | Uses the in-tree one |
 | Rack topology | Required or nothing | Also preferred: as few racks as possible |
-| Queue order | Priority and age | Priority; weighted sharing between teams, [improved but not even yet](#backfill-and-sharing) |
+| Queue order | Priority and age | Priority; weighted sharing between teams, [even in the benchmark](#current-code-turns-compaction-and-kai-with-evictions) |
 | GPU limit | `ResourceQuota` rejects at creation | The job waits in the queue until there is quota |
 | Large gang that never fits | No protection | Reserves nodes after a configurable wait and backfills them |
 | Failing nodes | Taints | Also keeps large jobs off suspect nodes |
@@ -25,16 +25,18 @@ on it (`PodGroup`, `scheduling.k8s.io/v1beta1`) and adds:
 ## Results
 
 512 simulated GPUs (8 racks × 8 nodes × 8 GPUs), the same workload for every
-variant, and three seeds. Each cell is the mean (minimum–maximum). There were three
+variant, and three seeds. Each cell is the mean (minimum–maximum). There were four
 campaigns; compare variants within one, not across them.
 
 1. In-tree, Kueue, and Volcano. Scheduler code of commit `025fc6c`.
 2. [KAI and YuniKorn](#kai-and-yunikorn), with three variants repeated as a reference.
    Same commit, `025fc6c`.
-3. [Backfill and sharing](#backfill-and-sharing): the current code, `a66cd2d`.
+3. [Backfill and sharing](#backfill-and-sharing), with commit `a66cd2d`.
+4. [Turns, compaction, and KAI with evictions](#current-code-turns-compaction-and-kai-with-evictions):
+   the current code, `ccc205e`.
 
-The figures against other systems are for `025fc6c`, without backfill and with the
-old sharing. They were not measured again.
+**Start with the fourth.** The figures against Kueue, Volcano, and YuniKorn are for
+`025fc6c`, without backfill and with the old sharing. They were not measured again.
 
 | Variant | What runs |
 |---|---|
@@ -46,6 +48,119 @@ old sharing. They were not measured again.
 | `kueue`, `kueue-rack` | Kueue v0.21.2 and kube-scheduler; rack preferred, and required |
 | `volcano`, `volcano-rack` | Volcano v1.16.1 without its `enqueue` action; rack preferred, and required |
 | `volcano-enqueue` | `volcano` with the `enqueue` action it ships with |
+
+### Current code: turns, compaction, and KAI with evictions
+
+Fourth campaign, and the only one with the current code, `ccc205e`. The rows marked
+"before" are `6a25839`, measured again in the same campaign. `plugin-backfill` is
+`plugin`, and every job declares its real duration plus 1 s.
+`kai-evict` is `kai` with its `consolidation`, `reclaim`, and `preempt` actions on.
+
+Load 1.5, saturated (400 jobs):
+
+| Variant | Useful utilization (%) | Mean wait (s) | Max wait (s) | Mean wait, ≥64 GPUs (s) | Gangs in a single rack (%) |
+|---|---:|---:|---:|---:|---:|
+| gang-packed | 89.3 (84.9–93.8) | 9.1 (7.9–11.1) | 136.2 (109.3–159.7) | 42.2 (39.6–47.0) | 4 (2–6) |
+| plugin-noreserve | 90.9 (86.9–94.5) | 6.4 (6.2–6.5) | 131.0 (121.8–143.1) | 44.1 (42.0–45.9) | 53 (44–63) |
+| plugin | 87.6 (84.7–89.4) | 10.0 (9.3–11.0) | 94.7 (94.1–95.1) | 47.9 (43.8–50.1) | 61 (53–72) |
+| plugin-backfill | 90.1 (85.6–93.9) | 7.8 (7.0–9.1) | 96.1 (90.4–101.2) | 45.3 (43.4–48.1) | 53 (45–65) |
+| kai | 88.9 (84.3–93.2) | 13.1 (9.6–16.5) | 104.7 (89.6–114.6) | 45.3 (42.8–48.3) | 57 (53–61) |
+| kai-rack | 85.8 (82.0–89.6) | 9.9 (9.6–10.2) | 114.1 (100.7–123.8) | 61.5 (53.5–67.7) | 100 |
+| kai-evict | 86.4 (82.8–89.1) | 16.3 (12.2–23.0) | 125.2 (114.2–141.9) | 47.1 (42.3–53.7) | 56 (55–57) |
+| kai-evict-rack | 76.7 (74.2–81.5) | 20.1 (18.5–22.1) | 119.8 (115.6–125.5) | 61.6 (58.2–67.2) | 100 |
+| plugin-noreserve, before | 88.4 (84.2–92.7) | 8.2 (7.4–9.3) | 153.0 (135.8–174.1) | 46.0 (39.6–52.5) | 58 (49–64) |
+| plugin, before | 81.2 (76.5–85.0) | 11.5 (10.4–12.6) | 123.4 (113.5–130.0) | 58.2 (49.4–63.8) | 68 (66–70) |
+| plugin-backfill, before | 84.8 (79.9–88.7) | 9.5 (8.9–9.9) | 120.8 (115.4–123.7) | 52.0 (49.6–55.6) | 66 (64–70) |
+
+Load 1.1 (240 jobs):
+
+| Variant | Useful utilization (%) | Mean wait (s) | Max wait (s) | Mean wait, ≥64 GPUs (s) | Gangs in a single rack (%) |
+|---|---:|---:|---:|---:|---:|
+| gang-packed | 80.4 (74.3–86.9) | 2.2 (1.4–2.7) | 64.7 (50.0–84.8) | 13.5 (6.9–19.1) | 7 (2–12) |
+| plugin-noreserve | 82.8 (75.9–89.2) | 1.8 (0.9–2.4) | 52.0 (25.8–76.6) | 10.8 (3.4–15.5) | 68 (59–78) |
+| plugin | 81.6 (73.8–89.0) | 2.3 (1.1–3.1) | 35.2 (25.3–45.2) | 11.9 (3.4–17.4) | 70 (54–83) |
+| plugin-backfill | 82.6 (75.5–88.9) | 1.9 (0.9–2.6) | 41.1 (25.9–50.7) | 11.4 (4.1–16.8) | 70 (61–82) |
+| kai | 81.7 (76.0–87.8) | 2.8 (1.6–3.4) | 41.4 (28.1–48.6) | 11.7 (4.8–18.8) | 66 (51–75) |
+| kai-rack | 79.0 (72.3–86.8) | 3.3 (1.8–4.2) | 43.8 (30.5–51.5) | 16.9 (7.5–25.6) | 100 |
+| kai-evict | 74.9 (73.0–78.1) | 6.4 (5.7–6.9) | 46.5 (37.6–53.0) | 14.8 (11.8–19.6) | 69 (55–77) |
+| kai-evict-rack | 66.7 (62.2–71.9) | 9.3 (8.3–11.0) | 71.6 (61.4–89.6) | 24.0 (13.7–35.7) | 100 |
+| plugin-noreserve, before | 79.8 (72.7–86.1) | 2.3 (1.5–2.8) | 71.7 (60.0–90.0) | 14.7 (9.0–19.0) | 76 (73–81) |
+| plugin, before | 76.3 (70.5–82.7) | 3.1 (1.8–4.0) | 54.9 (49.6–61.1) | 17.6 (9.8–24.9) | 77 (74–81) |
+| plugin-backfill, before | 78.2 (71.3–85.1) | 2.7 (1.8–3.2) | 56.2 (48.1–60.5) | 16.0 (8.5–21.9) | 77 (72–81) |
+
+Every job finished in every run.
+
+Sharing between teams, which should be half each (the test is described
+[below](#sharing-between-teams)):
+
+| Variant | First team (% of GPUs) | Late team (% of GPUs) | Idle or lost (%) |
+|---|---:|---:|---:|
+| gang-packed | 46.2 (43.5–49.5) | 51.4 (48.4–54.0) | 2.4 |
+| plugin-noreserve | 50.2 (50.1–50.3) | 49.7 (49.6–49.8) | 0.1 |
+| plugin | 50.2 (50.1–50.2) | 49.6 (49.5–49.6) | 0.3 |
+| kai | 47.1 (47.0–47.4) | 47.2 (47.1–47.3) | 5.6 |
+| kai-evict | 47.3 (47.1–47.5) | 47.1 (46.9–47.3) | 5.6 |
+| plugin-noreserve, before | 60.6 (51.2–68.3) | 37.1 (29.3–46.6) | 2.4 |
+| plugin, before | 48.4 (43.4–55.2) | 46.6 (40.5–52.6) | 5.0 |
+
+Throughput, 1000 nodes and 6000 pods, before and after interleaved:
+
+| Variant | Pods/s in rounds 1 / 2 / 3 | Mean | CPU (s) |
+|---|---:|---:|---:|
+| gang-packed | 265 / 267 / 258 | 263 | 52 |
+| plugin-noreserve | 159 / 175 / 159 | 164 | 76 |
+| plugin-noreserve, before | 200 / 189 / 197 | 195 | 67 |
+| plugin | 179 / 183 / 186 | 183 | 70 |
+| plugin, before | 190 / 199 / 195 | 195 | 67 |
+| kai | 161 / 166 / 160 | 162 | 83 |
+| kai-evict | 160 / 162 / 160 | 161 | 82 |
+
+What got better, in every seed unless noted:
+
+- **Sharing is even**, in all three seeds, and almost no GPU is left idle.
+- Utilization grew by 2 to 3 points without reservations, 3 to 8 with them, and 4 to
+  6 with backfill.
+- The longest wait dropped: under saturation, from 123 to 95 s with reservations and
+  from 153 to 131 s without them.
+- Reservations are cheaper: under saturation they now cost 2 to 5 points of
+  utilization, and with backfill about 1.
+
+What got worse:
+
+- **Throughput.** Korral places 16% fewer pods per second without reservations (7 to
+  21% depending on the round) and 6% fewer with them (5 to 8%). Checking the turn on
+  every attempt has a cost. The larger drop without reservations is not explained.
+- The scheduler uses more CPU: 15 s instead of 10.5 under saturation without
+  reservations, and 7.5 instead of 4 at load 1.1.
+- Fewer gangs stay in a single rack in two of the three seeds: 53% instead of 58%
+  under saturation without reservations, and 61% instead of 68% with them.
+
+A first version of the turns was slower still. It was fixed before this campaign, and
+its throughput is in `results/turns/before-cache/`.
+
+**Evictions in KAI.** They made KAI worse here: 1 to 15 points less utilization,
+and 8 to 15 less when the rack is required. It restarted 84 of the 400 jobs under
+saturation (153 with the rack), and large gangs did not start sooner on average. Three
+things weigh against it: jobs here restart from zero, with no checkpoints; every job
+has the same priority; and `minruntime` is at its default of 0 s, so a job can be
+evicted right after it starts. Even counting the lost work as useful, `kai-evict`
+does not use more GPUs than `kai`.
+
+**Compaction.** `plugin-rack` is `plugin`, but gangs that fit in one rack must use
+one. `plugin-compact-rack` also moves up to 8 pods, at most every 10 s, and every
+single-pod job accepts being moved.
+
+| Load | Variant | Useful utilization (%) | Mean wait (s) | Mean wait, ≤8 GPUs (s) | Mean wait, ≥64 GPUs (s) | Restarted jobs |
+|---|---|---:|---:|---:|---:|---:|
+| 1.1 | plugin-rack | 77.7 (72.8–84.4) | 2.8 (1.6–3.9) | 0.1 (0.0–0.2) | 17.6 (8.8–27.2) | 0 |
+| 1.1 | plugin-compact-rack | 79.7 (74.1–85.7) | 2.9 (1.9–3.7) | 0.8 (0.5–1.3) | 14.4 (6.8–22.2) | 12 (8–16) |
+| 1.5 | plugin-rack | 84.5 (81.3–88.4) | 10.1 (9.0–11.9) | 0.3 (0.1–0.5) | 58.4 (56.4–62.0) | 0 |
+| 1.5 | plugin-compact-rack | 83.9 (79.5–88.7) | 10.7 (10.4–11.0) | 1.0 (0.8–1.1) | 59.4 (52.8–69.7) | 12 (10–14) |
+
+- At load 1.1 it helps a little in every seed: 1 to 3 points of utilization, and
+  large gangs wait 2 to 5 s less. Small jobs pay for it.
+- **Under saturation it does not pay off**: there is no consistent gain, and 12 jobs
+  start again. Leave it off if the queue is always long.
 
 ### Load 1.1 (240 jobs)
 
@@ -97,10 +212,10 @@ jobs 20 s later. Both still have a queue at the end, so each should get half.
 | volcano | 47.1 (47.0–47.2) | 47.3 (47.2–47.4) | 5.6 (5.4–5.7) |
 | volcano-enqueue | 45.9 (45.2–46.8) | 46.8 (46.3–47.1) | 7.3 (6.8–7.7) |
 
-**Korral's sharing does not work in `025fc6c`** (see
-[the fix](#backfill-and-sharing)). The late team gets a fifth of the GPUs instead of
-half, in all three seeds. The queue advances its virtual clock when jobs are
-admitted out of order, which penalizes the team that arrives later.
+**Korral's sharing does not work in `025fc6c`.** The late team gets a fifth of the
+GPUs instead of half, in all three seeds. The queue advances its virtual clock when
+jobs are admitted out of order, which penalizes the team that arrives later. The
+[current code](#current-code-turns-compaction-and-kai-with-evictions) shares evenly.
 
 ### Scheduler throughput
 
@@ -239,7 +354,8 @@ Sharing between teams, with the same test as above:
 - The late team went from a fifth of the GPUs to two fifths. Two bugs were fixed: the
   turn moved too far when jobs were admitted out of order, and a job tried while alone
   in the queue only got its turn later, behind newer jobs.
-- **It is still not even**: without reservations the first team keeps 56 to 57%.
+- **It was still not even**: without reservations the first team kept 56 to 57%.
+  [Turns](#current-code-turns-compaction-and-kai-with-evictions) fixed that later.
 - `gang-packed` has no sharing at all and gets closer to half, so this test does not
   show a benefit from Korral's sharing. Weights other than 1 were not measured.
 
@@ -247,8 +363,9 @@ Throughput did not change: about 200 pods per second, versus 263 for `gang-packe
 
 ### Conclusions
 
-The comparisons with other systems use `025fc6c`. Backfill would narrow the gap of
-Korral with reservations, but only if jobs declare their duration.
+KAI and in-tree are compared with the current code, `ccc205e`. Kueue, Volcano, and
+YuniKorn are compared with `025fc6c`, so what they say about Korral's sharing,
+utilization, and longest wait is out of date, probably to Korral's disadvantage.
 
 **Korral and Kueue**
 
@@ -256,7 +373,7 @@ Korral with reservations, but only if jobs declare their duration.
   load 1.1 and 5 to 8 under saturation. Jobs also wait less on average (7.9 and 13.8 s
   under saturation).
 - With reservations that advantage disappears: utilization is the same.
-- Kueue shares evenly between teams and Korral does not. Kueue also lends unused
+- Kueue shares evenly between teams, and Korral did not in that version. Kueue also lends unused
   quota, manages other resources and job types, and is used in production.
 - Kueue limits the longest wait better than Korral without reservations under
   saturation: 137 and 159 s.
@@ -277,16 +394,20 @@ Korral with reservations, but only if jobs declare their duration.
 
 **Korral and KAI**
 
-- KAI is the strongest of the alternatives, and better than Korral in most metrics.
-  Without reservations Korral uses slightly fewer GPUs in every seed: about 2 points
-  at load 1.1 and 1 under saturation. With reservations it uses 5 to 10 points less.
-- KAI limits the longest wait better than Korral without reservations (123 and 163 s
-  under saturation) and about as well as with them, without paying in utilization.
-- KAI shares evenly between teams, and can require a rack at 85% utilization.
-- Without reservations, jobs wait less on average with Korral under saturation in
-  every seed (7.6 and 11.7 s), because small jobs start sooner. At load 1.1 there is
-  no clear difference. Gangs in a single rack are similar (57% and 54%).
-- Korral places 20% more pods per second with less CPU.
+- Under saturation Korral without reservations uses 1 to 3 points more GPUs in every
+  seed, and about 1 more with backfill. At load 1.1 one seed out of three goes the
+  other way. With reservations and no backfill there is no clear difference.
+- Jobs wait less on average with Korral in every seed (6.4 and 13.1 s under
+  saturation without reservations), because small jobs start sooner. Large gangs wait
+  about the same.
+- KAI limits the longest wait better than Korral without reservations under
+  saturation (105 and 131 s). With reservations Korral is about even (95 s).
+- Both share evenly between teams. Korral leaves fewer GPUs idle in that test (0.1% and 5.6%).
+- When the rack is required, both are close: 86% utilization with KAI and 85% with
+  Korral under saturation.
+- Throughput is the same without reservations (164 and 162 pods per second), and
+  Korral is 13% faster with them. Korral used to be 20% faster.
+- Turning on evictions in KAI made its results worse on this workload.
 
 **Korral and YuniKorn**
 
@@ -300,19 +421,20 @@ Korral with reservations, but only if jobs declare their duration.
 **Korral and in-tree gang scheduling**
 
 - The stock scheduler deadlocks, and in-tree gang scheduling solves that, not Korral.
-- Korral matches the utilization of `gang-packed` and keeps 56–78% of the gangs in a
-  single rack, versus 5–8%.
-- Reservations are expensive. Under saturation they cut the maximum wait from 159
-  to 120 s, but cost 7 points of utilization and raise the mean wait from 7.9 to
-  12.0 s, for large gangs too, because reserved nodes sit idle. If jobs declare
-  their duration, [backfill](#backfill-and-sharing) recovers most of that.
+- Without reservations Korral uses 1 to 3 points more GPUs than `gang-packed` in every
+  seed under saturation, and keeps 53% of the gangs in a single rack, versus 4%.
+- Reservations cut the longest wait under saturation from 131 to 95 s, but cost 2 to 5
+  points of utilization and raise the mean wait from 6.4 to 10.0 s. If jobs declare
+  their duration, backfill brings that to about 1 point and 7.8 s.
+- `gang-packed` places about 60% more pods per second than Korral without reservations.
 
-**Throughput.** Korral places about 200 pods per second: a quarter less than
-`gang-packed`, 40% less than Kueue, 60% more than Volcano, and 20 to 40% more than KAI
-and YuniKorn.
+**Throughput.** Korral places 164 pods per second without reservations and 183 with
+them: 30 to 40% less than `gang-packed`, and as many as KAI or slightly more. With
+`025fc6c` it was about 200, which was 40% less than Kueue, 60% more than Volcano, and
+30 to 40% more than YuniKorn.
 
-**Which one to use.** If you need fair sharing between teams or something proven in
-production, use Kueue, Volcano, or KAI. Korral is worth trying if you want to stay on the
+**Which one to use.** If you need something proven in production, use Kueue,
+Volcano, or KAI. Korral is worth trying if you want to stay on the
 kube-scheduler framework and keep gangs together without requiring it. Start with
 `reserveAfter: 0s`, and turn reservations on if large gangs starve and jobs declare
 their duration.
@@ -329,9 +451,9 @@ their duration.
   does not fit hold back others that do, so it is measured both ways.
 - **KAI** replaces kube-scheduler. Two queues with half the GPUs each and unlimited
   borrowing, bin packing, and rack topology. Its scheduler, binder, and PodGroup and
-  queue controllers run; its operator, webhooks, and pod grouper do not. Only the
-  `allocate` and `stalegangeviction` actions are on, so consolidation and reclaim,
-  two of its strengths, are not measured.
+  queue controllers run; its operator, webhooks, and pod grouper do not. In `kai`
+  only the `allocate` and `stalegangeviction` actions are on; `kai-evict` adds
+  `consolidation`, `reclaim`, and `preempt`.
 - **YuniKorn** replaces kube-scheduler. Two queues with half the GPUs guaranteed and no
   cap, FIFO inside each one (its gang scheduling asks for it), and `binpacking` by GPUs.
   It has no rack topology for gangs, so there is no `-rack` variant. Its placeholders
@@ -351,7 +473,10 @@ their duration.
   webhooks or pod grouper. In the
   throughput test Kueue registers the jobs before the clock starts, although that
   counts in its CPU.
-- Preemption between teams is not enabled in any of them, and it is not measured.
+- Preemption between teams is only enabled in `kai-evict`.
+- In the fourth campaign the "before" runs of each load and of sharing went after the
+  others, on the same cluster. They match the figures that code got in earlier
+  campaigns, so the order does not explain the improvement.
 
 ### What these numbers do not show
 
@@ -362,8 +487,10 @@ their duration.
   than they would with jobs of hours, such as the 1 s cycle of
   Volcano, KAI, and YuniKorn, or Kueue's admission step.
 - The workload is synthetic, and three seeds are too few for small differences.
-- Everything ran on one laptop. During seed 1 of load 1.1 it was also doing other
-  work, so that seed is noisier.
+- Everything ran on one laptop. During seed 1 of load 1.1 in the first campaign it was
+  also doing other work, so that seed is noisier. In the fourth its load average was
+  between 4 and 17, with one core taken by an unrelated system process; it is
+  recorded in `results/turns/machine-load.txt`.
 - The configurations were written by Korral's author from each project's
   documentation. Someone who knows them well could get more out of them.
 
@@ -600,7 +727,7 @@ hack/cluster.sh down
 
 The e2e tests include killing the scheduler with `kill -9` under load. The raw
 data behind the tables is in `results/comparison/`, `results/comparison-2/`
-(KAI and YuniKorn), and `results/backfill/`; `results/` and
+(KAI and YuniKorn), `results/backfill/`, and `results/turns/` (the current code); `results/` and
 `results/saturated/` hold an earlier run without Kueue and Volcano. The plugin configuration is in `config/plugin.yaml`.
 
 Versions: Kubernetes 1.37.4 (`k8s.io/*` v0.37.4), KWOK v0.8.0,

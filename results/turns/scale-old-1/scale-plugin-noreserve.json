@@ -1,0 +1,8 @@
+{
+  "Variant": "plugin-noreserve",
+  "Nodes": 1000,
+  "Pods": 6000,
+  "Seconds": 29.981306416,
+  "PodsPerSecond": 200.12470159732615,
+  "SchedulerCPUSecs": 66.029924
+}

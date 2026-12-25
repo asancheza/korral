@@ -1,0 +1,46 @@
+2026-12-25T13:25:01Z before: old bin/bench scale -out ../../results/turns/scale-old-1 -variants plugin load averages: 7.71 8.98 26.24
+2026-12-25T13:25:49Z after load averages: 9.25 9.25 25.35
+2026-12-25T13:25:49Z before: bin/bench scale -out results/turns/scale-1 -variants plugin load averages: 9.25 9.25 25.35
+2026-12-25T13:26:38Z after load averages: 10.80 9.75 24.63
+2026-12-25T13:26:38Z before: bin/bench scale -out results/turns/scale-1 -variants plugin-noreserve load averages: 10.80 9.75 24.63
+2026-12-25T13:27:36Z after load averages: 11.44 10.28 23.90
+2026-12-25T13:27:36Z before: old bin/bench scale -out ../../results/turns/scale-old-1 -variants plugin-noreserve load averages: 11.44 10.28 23.90
+2026-12-25T13:28:23Z after load averages: 10.38 10.21 23.10
+2026-12-25T13:28:23Z before: bin/bench scale -out results/turns/scale-1 -variants gang-packed,kai,kai-evict load averages: 10.38 10.21 23.10
+2026-12-25T13:31:01Z after load averages: 17.20 13.05 22.09
+2026-12-25T13:31:11Z before: bin/bench scale -out results/turns/scale-2 -variants kai,kai-evict,gang-packed load averages: 15.17 12.76 21.88
+2026-12-25T13:33:46Z after load averages: 13.79 13.54 20.70
+2026-12-25T13:33:46Z before: bin/bench scale -out results/turns/scale-2 -variants plugin load averages: 13.79 13.54 20.70
+2026-12-25T13:34:35Z after load averages: 10.71 12.72 19.99
+2026-12-25T13:34:35Z before: old bin/bench scale -out ../../results/turns/scale-old-2 -variants plugin load averages: 10.71 12.72 19.99
+2026-12-25T13:35:22Z after load averages: 10.52 12.29 19.41
+2026-12-25T13:35:22Z before: old bin/bench scale -out ../../results/turns/scale-old-2 -variants plugin-noreserve load averages: 10.52 12.29 19.41
+2026-12-25T13:36:11Z after load averages: 10.27 11.95 18.91
+2026-12-25T13:36:11Z before: bin/bench scale -out results/turns/scale-2 -variants plugin-noreserve load averages: 10.27 11.95 18.91
+2026-12-25T13:37:03Z after load averages: 11.00 12.06 18.53
+2026-12-25T13:37:14Z before: old bin/bench scale -out ../../results/turns/scale-old-3 -variants plugin-noreserve load averages: 9.62 11.73 18.34
+2026-12-25T13:38:02Z after load averages: 11.60 11.94 18.03
+2026-12-25T13:38:02Z before: bin/bench scale -out results/turns/scale-3 -variants plugin-noreserve load averages: 11.60 11.94 18.03
+2026-12-25T13:38:57Z after load averages: 11.78 11.93 17.68
+2026-12-25T13:38:57Z before: bin/bench scale -out results/turns/scale-3 -variants kai-evict,gang-packed,kai load averages: 11.78 11.93 17.68
+2026-12-25T13:41:35Z after load averages: 12.92 13.20 17.29
+2026-12-25T13:41:35Z before: old bin/bench scale -out ../../results/turns/scale-old-3 -variants plugin load averages: 12.92 13.20 17.29
+2026-12-25T13:42:22Z after load averages: 10.90 12.62 16.84
+2026-12-25T13:42:22Z before: bin/bench scale -out results/turns/scale-3 -variants plugin load averages: 10.90 12.62 16.84
+2026-12-25T13:43:11Z after load averages: 9.91 12.10 16.43
+2026-12-25T13:43:23Z before: bin/bench share -out results/turns/share -variants gang-packed,plugin-noreserve,plugin,kai,kai-evict load averages: 9.32 11.85 16.26
+2026-12-25T14:04:43Z after load averages: 6.08 5.76 8.00
+2026-12-25T14:04:43Z before: old bin/bench share -out ../../results/turns/share-old -variants plugin-noreserve,plugin load averages: 6.08 5.76 8.00
+2026-12-25T14:13:14Z after load averages: 6.36 5.58 6.83
+2026-12-25T14:13:25Z before: bin/bench run -out results/turns/load-1.5 -load 1.5 -jobs 400 -variants gang-packed,plugin-noreserve,plugin,plugin-backfill,kai,kai-rack,kai-evict,kai-evict-rack load averages: 6.14 5.56 6.81
+2026-12-25T15:47:06Z after load averages: 4.36 4.39 4.19
+2026-12-25T15:47:06Z before: old bin/bench run -out ../../results/turns/load-1.5-old -load 1.5 -jobs 400 -variants plugin-noreserve,plugin,plugin-backfill load averages: 4.36 4.39 4.19
+2026-12-25T16:23:21Z after load averages: 7.93 9.08 7.66
+2026-12-25T16:23:32Z before: bin/bench run -out results/turns/load-1.1 -variants gang-packed,plugin-noreserve,plugin,plugin-backfill,kai,kai-rack,kai-evict,kai-evict-rack load averages: 7.79 9.02 7.66
+2026-12-25T17:23:45Z after load averages: 6.54 8.07 8.14
+2026-12-25T17:23:45Z before: old bin/bench run -out ../../results/turns/load-1.1-old -variants plugin-noreserve,plugin,plugin-backfill load averages: 6.54 8.07 8.14
+2026-12-25T17:45:59Z after load averages: 7.57 6.70 6.68
+2026-12-25T17:46:11Z before: bin/bench run -out results/turns/compaction-1.1 -variants plugin-rack,plugin-compact-rack load averages: 7.12 6.62 6.65
+2026-12-25T18:01:32Z after load averages: 7.13 6.17 6.17
+2026-12-25T18:01:44Z before: bin/bench run -out results/turns/compaction-1.5 -load 1.5 -jobs 400 -variants plugin-rack,plugin-compact-rack load averages: 6.95 6.18 6.17
+2026-12-25T18:25:39Z after load averages: 3.82 4.67 5.42

@@ -1,0 +1,11 @@
+{
+  "Variant": "kai-evict",
+  "Seed": 1,
+  "Research": 0.4727022225902342,
+  "Product": 0.47346382514648455,
+  "Queued": {
+    "product": 368,
+    "research": 393
+  },
+  "Restarts": 26
+}

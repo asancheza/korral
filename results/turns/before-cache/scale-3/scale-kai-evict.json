@@ -1,0 +1,8 @@
+{
+  "Variant": "kai-evict",
+  "Nodes": 1000,
+  "Pods": 6000,
+  "Seconds": 37.916069042,
+  "PodsPerSecond": 158.24425241323783,
+  "SchedulerCPUSecs": 82.575147
+}
