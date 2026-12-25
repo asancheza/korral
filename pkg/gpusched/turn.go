@@ -234,8 +234,12 @@ type nodeUsage struct {
 }
 
 // nodeUsage adds up the GPUs of each team in the node. Going through every pod
-// of the cluster in each attempt is slow, and few nodes change between attempts:
-// any change to a NodeInfo gives it a generation never used before.
+// of the cluster in each attempt is slow, and few nodes change between attempts.
+//
+// The generation tells whether a node changed, except for the pods that a gang
+// assumes in the snapshot during its own cycle, which keep it. A turn is always
+// taken before that. It would not hold with the CompositePodGroup gate, where one
+// cycle places several gangs.
 func (pl *Plugin) nodeUsage(n fwk.NodeInfo) map[string]int64 {
 	name := n.Node().Name
 	if u, ok := pl.usage[name]; ok && u.generation == n.GetGeneration() {
