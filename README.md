@@ -231,7 +231,8 @@ something that resubmits the failed jobs, were not measured.
 **Korral and YuniKorn**
 
 - Korral finishes every job and YuniKorn does not, for the reason above. On this
-  workload of many large gangs, its utilization is 16 points lower or more on average.
+  workload of many large gangs, its utilization is on average at least 16 points lower
+  than Korral without reservations (11 with them).
 - YuniKorn does not place gangs by rack: 19–30% end up in one, versus 57–78%.
 - YuniKorn has the best sharing measured: half for each team, with no idle GPUs.
   That test has no gangs, which suggests that gangs are what holds it back here.
