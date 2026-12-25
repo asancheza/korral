@@ -37,6 +37,9 @@ type Plugin struct {
 	// lastMiss is the last job tried, if it did not fit. Only the scheduling
 	// cycle uses it.
 	lastMiss string
+	// usage remembers what each node adds to its teams. Only the scheduling
+	// cycle touches it.
+	usage map[string]nodeUsage
 	// lastCompaction too.
 	lastCompaction time.Time
 }
@@ -113,6 +116,7 @@ func newPlugin(args *Args, h fwk.Handle, logger klog.Logger) *Plugin {
 		handle:    h,
 		logger:    logger,
 		teamsByNS: map[string]*Team{},
+		usage:     map[string]nodeUsage{},
 	}
 	for i := range args.Teams {
 		for _, ns := range args.Teams[i].Namespaces {

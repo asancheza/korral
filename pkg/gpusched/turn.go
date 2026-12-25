@@ -206,6 +206,9 @@ func (pl *Plugin) newClusterView() (*clusterView, error) {
 		return nil, err
 	}
 	v := &clusterView{used: map[string]int64{}, watts: map[string]int64{}}
+	if len(pl.usage) > 2*len(nodes) {
+		clear(pl.usage) // Forget deleted nodes.
+	}
 	for _, n := range nodes {
 		free, capacity := pl.gpus(n)
 		if capacity == 0 {
@@ -217,12 +220,33 @@ func (pl *Plugin) newClusterView() (*clusterView, error) {
 			}})
 		}
 		if free < capacity {
-			for _, p := range n.GetPods() {
-				v.used[pl.team(p.GetPod().Namespace).Name] += pl.podInfoRequest(p)
+			for team, gpus := range pl.nodeUsage(n) {
+				v.used[team] += gpus
 			}
 		}
 	}
 	return v, nil
+}
+
+type nodeUsage struct {
+	generation int64
+	byTeam     map[string]int64
+}
+
+// nodeUsage adds up the GPUs of each team in the node. Going through every pod
+// of the cluster in each attempt is slow, and few nodes change between attempts:
+// any change to a NodeInfo gives it a generation never used before.
+func (pl *Plugin) nodeUsage(n fwk.NodeInfo) map[string]int64 {
+	name := n.Node().Name
+	if u, ok := pl.usage[name]; ok && u.generation == n.GetGeneration() {
+		return u.byTeam
+	}
+	u := nodeUsage{n.GetGeneration(), map[string]int64{}}
+	for _, p := range n.GetPods() {
+		u.byTeam[pl.team(p.GetPod().Namespace).Name] += pl.podInfoRequest(p)
+	}
+	pl.usage[name] = u
+	return u.byTeam
 }
 
 func (v *clusterView) withinQuota(team *Team, gang planner.Gang) bool {
