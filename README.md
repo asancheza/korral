@@ -18,7 +18,9 @@ on it (`PodGroup`, `scheduling.k8s.io/v1beta1`) and adds:
 | Rack topology | Required or nothing | Also preferred: as few racks as possible |
 | Queue order | Priority and age | Priority; weighted sharing between teams is [not working yet](#sharing-between-teams) |
 | GPU limit | `ResourceQuota` rejects at creation | The job waits in the queue until there is quota |
-| Large gang that never fits | No protection | Reserves nodes after a configurable wait |
+| Large gang that never fits | No protection | Reserves nodes after a configurable wait and backfills them |
+| Failing nodes | Taints | Also keeps large jobs off suspect nodes |
+| Power per rack | No | A budget of declared watts |
 
 ## Results
 
@@ -329,6 +331,75 @@ PreFilter, `DynamicResources` does not find its state in `PodGroupPostFilter` an
 returns an error, and `DefaultPreemption` does not run. That is why the generator
 never rejects for lack of room or quota: `Filter` does.
 
+## Backfill, health, power, and metrics
+
+These are configured in the plugin arguments; `config/plugin.yaml` shows them all.
+
+### Backfill
+
+While a gang holds a reservation, a job may use the reserved nodes if it will end
+before the last running job there does. A job declares its duration with the pod's
+standard `activeDeadlineSeconds`; the grace period is added to it.
+
+- Jobs that declare nothing are never backfilled. If no job on the reserved nodes
+  declares a duration either, there is no end time to work with and no backfill.
+- Declaring less than the real duration does not pay off: the kubelet kills the pod
+  at its deadline. If the running jobs outlive the expected end, backfill stops.
+- The gang is protected against the *declared* end, not the real one. If the
+  running jobs finish early, a backfilled job can still delay the gang, at most
+  until the end that was declared.
+- `activeDeadlineSeconds` on a `Job` does not reach its pods: set it in the pod template.
+- `backfill: false` turns it off.
+
+### Node health
+
+The plugin reads a node label, by default the one set by GPUMend:
+`gpumend.io/health` = `healthy`, `suspect`, or `failed`. No label means healthy, so
+nothing changes without GPUMend. Any tool that labels nodes works.
+
+- `failed` nodes receive no GPU pods. Running pods are not evicted.
+- Jobs of `avoidSuspectFrom` GPUs or more (64 by default) use `suspect` nodes only
+  if they do not fit without them. They accept more racks to avoid them.
+- `recoveredPriority: true` puts gangs recreated after a failure ahead of fair
+  sharing, within the same priority. They are recognized by the `PodGroup`
+  annotation `gpumend.io/recovered-at` (RFC 3339).
+
+`recoveredPriority` is off by default because **anyone who can write that annotation
+can jump the queue**. Before enabling it, apply
+`config/policies/recovered-annotation.yaml`, which restricts the annotation to one
+service account, and adjust the account name to yours.
+
+### Power per rack
+
+`power` sets a budget of watts per rack. It is an admission budget of **declared**
+watts: nothing is measured, and nothing caps what a GPU really draws.
+
+- Each GPU counts as `wattsPerGPU`, or as the pod annotation `korral.io/gpu-watts`.
+  Whoever writes the annotation can declare too little; there is no check.
+- `rackWatts` applies to every rack and `racks` overrides it for some. Nodes without
+  the rack label have no limit. CPUs, fans, and idle nodes are not counted.
+- Reservations hold watts as well as nodes.
+- Preemption only evicts pods on the candidate node, so it cannot free watts used
+  by another node in the rack.
+
+### Metrics
+
+Served on the scheduler's own `/metrics`. Labels are teams and fixed values, never
+pods or jobs.
+
+| Metric | Labels | Meaning |
+|---|---|---|
+| `korral_job_wait_seconds` | `team` | From creation to the first GPU pod placed |
+| `korral_gang_racks` | `team` | Racks used by each gang |
+| `korral_waiting_jobs` | `team`, `reason` | Jobs that did not fit: `quota`, `gpus`, `rack`, `power`, `reservation`, `other` |
+| `korral_reservations_active` | `team` | Active reservations |
+| `korral_reserved_nodes` | | Nodes held by them |
+| `korral_reservations_total` | `outcome` | How they ended: `scheduled`, `expired`, `replaced`, `deleted`, `quota`, `node_lost` |
+| `korral_backfilled_pods_total` | `team` | Pods placed on nodes reserved for another job |
+
+Namespaces without a team are reported as `team="undeclared"`. Waits are
+measured from creation, so a restart does not shorten them; counters start at zero.
+
 ## Known limits
 
 - It depends on gates that are not enabled by default: `GenericWorkload` (beta) and
@@ -340,7 +411,7 @@ never rejects for lack of room or quota: `Filter` does.
 - There is only one reservation at a time, only for a `PodGroup` and only for lack of GPUs.
 - Sharing between teams does not work when jobs are admitted out of order (see Results).
 - A job deleted before it runs still counts toward its team's turn.
-- Changing the teams requires a restart. There are no Prometheus metrics of its own.
+- Changing the teams requires a restart.
 
 ## Usage
 

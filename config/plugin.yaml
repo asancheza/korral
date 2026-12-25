@@ -38,6 +38,20 @@ profiles:
           reserveAfter: 5m
           reservationTTL: 30m
           backfill: true
+          health:
+            label: gpumend.io/health
+            suspectValue: suspect
+            failedValue: failed
+            avoidSuspectFrom: 64
+            recoveredAnnotation: gpumend.io/recovered-at
+            # Antes de activarlo, aplica config/policies/recovered-annotation.yaml.
+            recoveredPriority: false
+          # Presupuesto de vatios declarados por rack; sin rackWatts no hay límite.
+          # power:
+          #   wattsPerGPU: 700
+          #   rackWatts: 40000
+          #   racks: {r03: 25000}
+          #   annotation: korral.io/gpu-watts
           teams:
             - {name: research, namespaces: [research], weight: 2, gpuLimit: 256}
             - {name: product, namespaces: [product], weight: 1}
