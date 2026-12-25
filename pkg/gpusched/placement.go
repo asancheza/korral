@@ -44,6 +44,7 @@ func (pl *Plugin) GeneratePlacements(_ context.Context, _ fwk.PodGroupCycleState
 	if c := group.Spec.SchedulingConstraints; c != nil && len(c.Topology) > 0 {
 		label, required = c.Topology[0].Key, true
 	}
+	pl.queue.setSpec(key, pl.newSpec(gang, label, required, longestPod(pods)), longestPod(pods))
 	domain, err := pl.requiredDomain(label, required, groupState.ScheduledPods())
 	if err != nil {
 		return nil, fwk.AsStatus(err)
@@ -145,6 +146,13 @@ func (pl *Plugin) GeneratePlacements(_ context.Context, _ fwk.PodGroupCycleState
 		return err == nil
 	})
 
+	nominated := slices.ContainsFunc(pods, func(p *v1.Pod) bool { return p.Status.NominatedNodeName != "" })
+	if owner, err := pl.takeTurn(key, len(out) > 0, nominated); err != nil {
+		return nil, fwk.AsStatus(err)
+	} else if owner != "" {
+		return nil, pl.yieldStatus(owner, pods[0])
+	}
+
 	// Even when it is known not to fit, the rejection has to come from Filter:
 	// if no pod reaches PreFilter, the PodGroupPostFilter of DynamicResources
 	// returns an error (1.37.4) and DefaultPreemption never runs.
@@ -191,6 +199,9 @@ func (pl *Plugin) eligible(pods []*v1.Pod, node *v1.Node) bool {
 		return false
 	}
 	return slices.ContainsFunc(pods, func(p *v1.Pod) bool {
+		if len(node.Spec.Taints) == 0 && p.Spec.Affinity == nil && len(p.Spec.NodeSelector) == 0 {
+			return true
+		}
 		if ok, err := nodeaffinity.GetRequiredNodeAffinity(p).Match(node); err != nil || !ok {
 			return false
 		}

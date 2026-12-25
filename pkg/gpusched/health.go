@@ -84,23 +84,6 @@ func (pl *Plugin) recovered(pod *v1.Pod) bool {
 	return err == nil && recoveredAt(group.Annotations[h.RecoveredAnnotation])
 }
 
-// wakeRecovered retries recovered jobs as soon as capacity is freed. Queue order
-// is not enough: in 1.37 rejected gangs only retry after their backoff, and the
-// first one due takes the hole. It is repeated because this event can arrive
-// before the scheduler discounts the pod.
-func (pl *Plugin) wakeRecovered() {
-	if !pl.args.Health.RecoveredPriority {
-		return
-	}
-	wake := func() {
-		if pods := pl.queue.recoveredWaiting(); len(pods) > 0 {
-			pl.handle.Activate(pl.logger, pods)
-		}
-	}
-	go wake()
-	time.AfterFunc(50*time.Millisecond, wake)
-}
-
 func recoveredAt(value string) bool {
 	t, err := time.Parse(time.RFC3339, value)
 	// One minute of margin in case the clocks disagree.

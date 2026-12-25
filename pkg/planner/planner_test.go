@@ -180,3 +180,23 @@ func TestReservePower(t *testing.T) {
 		t.Errorf("reserved %v for a gang that does not fit even with the rack empty", got)
 	}
 }
+
+func TestAssign(t *testing.T) {
+	nodes := []Node{
+		{Name: "a", Rack: "r1", Feed: "r1", Free: 4, Capacity: 8},
+		{Name: "b", Rack: "r1", Feed: "r1", Free: 8, Capacity: 8},
+		{Name: "c", Rack: "r2", Feed: "r2", Free: 8, Capacity: 8},
+	}
+	got := Assign(nodes, Gang{Requests: []int64{4, 4, 4}, Min: 3}, Options{SingleRack: true})
+	if len(got) != 2 || got["a"] != 4 || got["b"] != 8 {
+		t.Errorf("got %v, want 4 GPUs of a and 8 of b", got)
+	}
+	// With fewer GPUs than requested, only the pods that fit take room.
+	got = Assign(nodes[:1], Gang{Requests: []int64{4, 4, 4}, Min: 1}, Options{})
+	if len(got) != 1 || got["a"] != 4 {
+		t.Errorf("got %v, want 4 GPUs of a", got)
+	}
+	if got := Assign(nodes, Gang{Requests: []int64{8, 8, 8}, Min: 3}, Options{}); got != nil {
+		t.Errorf("got %v for a gang that does not fit", got)
+	}
+}

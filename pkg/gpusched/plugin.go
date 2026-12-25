@@ -33,6 +33,10 @@ type Plugin struct {
 	queue       *fairQueue
 	reservation *reservations
 	jobs        *jobTracker
+	wake        waker
+	// lastMiss is the last job tried, if it did not fit. Only the scheduling
+	// cycle uses it.
+	lastMiss string
 }
 
 var (
@@ -66,7 +70,7 @@ func New(ctx context.Context, obj runtime.Object, h fwk.Handle) (fwk.Plugin, err
 		UpdateFunc: func(old, obj any) {
 			if pod := obj.(*v1.Pod); pod.Spec.NodeName != "" {
 				if podutil.IsPodTerminal(pod) && !podutil.IsPodTerminal(old.(*v1.Pod)) {
-					pl.wakeRecovered()
+					pl.wake.soon(pl.wakeNext)
 				}
 				// The event can arrive before PostBind.
 				pl.queue.admitted(podKey(pod))
@@ -78,7 +82,7 @@ func New(ctx context.Context, obj runtime.Object, h fwk.Handle) (fwk.Plugin, err
 				pl.queue.forget(podKey(pod))
 				pl.jobs.forget(podKey(pod))
 				if pod.Spec.NodeName != "" {
-					pl.wakeRecovered()
+					pl.wake.soon(pl.wakeNext)
 				}
 			}
 		},

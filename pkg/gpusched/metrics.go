@@ -177,12 +177,12 @@ func gangReason(all []planner.Node, gang planner.Gang, opts planner.Options) rea
 
 // trackPod records the attempt of a standalone pod; GeneratePlacements records
 // gangs.
-func (pl *Plugin) trackPod(pod *v1.Pod, s *filterState) error {
+func (pl *Plugin) trackPod(pod *v1.Pod, s *filterState) (reason, error) {
 	why := reasonQuota
 	if limit := s.team.GPULimit; limit == nil || s.used+s.request <= *limit {
 		nodes, err := pl.handle.SnapshotSharedLister().NodeInfos().List()
 		if err != nil {
-			return err
+			return "", err
 		}
 		why = reasonGPUs
 		for _, n := range nodes {
@@ -207,7 +207,7 @@ func (pl *Plugin) trackPod(pod *v1.Pod, s *filterState) error {
 		_, err := pl.handle.SharedInformerFactory().Core().V1().Pods().Lister().Pods(pod.Namespace).Get(pod.Name)
 		return err == nil
 	})
-	return nil
+	return why, nil
 }
 
 // recordBound is called for every pod that is really placed.

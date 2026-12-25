@@ -81,8 +81,16 @@ func (pl *Plugin) PreFilter(_ context.Context, state fwk.CycleState, pod *v1.Pod
 		return nil, fwk.AsStatus(err)
 	}
 	if pod.Spec.SchedulingGroup == nil {
-		if err := pl.trackPod(pod, s); err != nil {
+		why, err := pl.trackPod(pod, s)
+		if err != nil {
 			return nil, fwk.AsStatus(err)
+		}
+		owner, err := pl.takeTurn(podKey(pod), why == reasonOther, pod.Status.NominatedNodeName != "")
+		if err != nil {
+			return nil, fwk.AsStatus(err)
+		}
+		if owner != "" {
+			return nil, pl.yieldStatus(owner, pod)
 		}
 	}
 	state.Write(filterStateKey, s)

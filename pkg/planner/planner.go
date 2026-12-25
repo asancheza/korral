@@ -109,6 +109,44 @@ func Candidates(nodes []Node, gang Gang, opts Options) []Candidate {
 	return nil
 }
 
+// Assign returns the GPUs that the gang would take from each node of its best
+// candidate, or nil if it does not fit.
+func Assign(nodes []Node, gang Gang, opts Options) map[string]int64 {
+	opts.Limit = 1
+	best := Candidates(nodes, gang, opts)
+	if len(best) == 0 {
+		return nil
+	}
+	in := make(map[string]bool, len(best[0].Nodes))
+	for _, name := range best[0].Nodes {
+		in[name] = true
+	}
+	nodes = slices.DeleteFunc(slices.Clone(nodes), func(n Node) bool { return !in[n.Name] })
+	for _, reqs := range targets(gang.gpuOnly()) {
+		free, _, ok := place(nodes, newJob(reqs, gang.WattsPerGPU, opts.Power))
+		if !ok {
+			continue
+		}
+		taken := map[string]int64{}
+		for i, n := range nodes {
+			if n.Free != free[i] {
+				taken[n.Name] = n.Free - free[i]
+			}
+		}
+		return taken
+	}
+	return nil
+}
+
+// Least is the GPUs that the gang needs to start.
+func (g Gang) Least() int64 {
+	var gpus int64
+	for _, r := range smallest(g) {
+		gpus += r
+	}
+	return gpus
+}
+
 // Reserve picks which nodes to empty for a gang that does not fit today: those
 // that require waiting for the fewest GPUs to be freed. It returns nil if the
 // gang would not fit even when empty. Emptying a node also frees its watts, so
@@ -134,7 +172,7 @@ func Reserve(nodes []Node, gang Gang, opts Options) (reserved []string, watts ma
 	if best == nil {
 		return nil, nil
 	}
-	used, _ := place(emptied(best), newJob(reqs, gang.WattsPerGPU, afterDraining(best, opts.Power)))
+	_, used, _ := place(emptied(best), newJob(reqs, gang.WattsPerGPU, afterDraining(best, opts.Power)))
 	watts = map[string]int64{}
 	for feed, gpus := range used {
 		watts[feed] = gpus * gang.WattsPerGPU
@@ -294,13 +332,13 @@ func slots(n Node, reqs []int64) int {
 }
 
 func fits(nodes []Node, j job) bool {
-	_, ok := place(nodes, j)
+	_, _, ok := place(nodes, j)
 	return ok
 }
 
-// place distributes the requests and returns the GPUs used from each Feed with a
-// limit.
-func place(nodes []Node, j job) (map[string]int64, bool) {
+// place distributes the requests and returns the GPUs left in each node and those
+// used from each Feed with a limit.
+func place(nodes []Node, j job) ([]int64, map[string]int64, bool) {
 	used := make(map[string]int64, len(j.gpus))
 	free := make([]int64, len(nodes))
 	for i, n := range nodes {
@@ -320,7 +358,7 @@ func place(nodes []Node, j job) (map[string]int64, bool) {
 			best = i
 		}
 		if best < 0 {
-			return nil, false
+			return nil, nil, false
 		}
 		free[best] -= req
 		if feed := nodes[best].Feed; j.gpus != nil {
@@ -329,7 +367,7 @@ func place(nodes []Node, j job) (map[string]int64, bool) {
 			}
 		}
 	}
-	return used, true
+	return free, used, true
 }
 
 func targets(g Gang) [][]int64 {

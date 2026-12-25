@@ -41,7 +41,7 @@ func TestParseArgs(t *testing.T) {
 }
 
 func tag(q *fairQueue, key string, team *Team, gpus int64) float64 {
-	start, _ := q.tag(key, team, gpus, nil, func() bool { return false })
+	start, _, _ := q.tag(key, team, []int64{gpus}, nil, func() bool { return false })
 	return start
 }
 

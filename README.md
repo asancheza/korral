@@ -435,6 +435,12 @@ binaries for amd64 and arm64.
   - **PreFilter / Filter** enforce the quota, counted from the snapshot, and the
     reservations. Preemption takes both into account.
   - **QueueSort** orders by priority, sharing between teams, and age.
+  - **Turns**: queue order does not decide who gets a freed GPU, because a rejected
+    gang only comes back when its backoff ends. When a job that fits is about to be
+    placed and another one that also fits should go first, it gives way and the
+    other is woken. First means higher priority, then the team using the fewest
+    GPUs for its weight, then age. A job that fails its turn stops holding others
+    back for 1 s, doubling up to 30 s.
   - **Score** fills nodes already in use and steers pods that do not request GPUs
     away from them.
 
@@ -479,8 +485,7 @@ nothing changes without GPUMend. Any tool that labels nodes works.
   if they do not fit without them. They accept more racks to avoid them.
 - `recoveredPriority: true` puts gangs recreated after a failure ahead of fair
   sharing, within the same priority. They are recognized by the `PodGroup`
-  annotation `gpumend.io/recovered-at` (RFC 3339), and are retried as soon as a pod
-  ends instead of waiting for their backoff.
+  annotation `gpumend.io/recovered-at` (RFC 3339).
 
 `recoveredPriority` is off by default because **anyone who can write that annotation
 can jump the queue**. Before enabling it, apply
@@ -527,10 +532,11 @@ measured from creation, so a restart does not shorten them; counters start at ze
 - It does not use the framework's batching, which would bypass quotas and reservations.
 - The quota is a fixed cap: it is not lent between teams.
 - There is only one reservation at a time, only for a `PodGroup` and only for lack of GPUs.
-- Sharing between teams is not even: the team that queues first keeps an advantage
-  (see [Results](#backfill-and-sharing)).
-- In 1.37 rejected gangs only retry when their backoff ends, so freed GPUs may go to
-  whichever gang retries first, not to the next one in the queue.
+- A large gang that does not fit does not hold back the smaller ones behind it. Only
+  the reservation protects it.
+- Turns are decided from GPUs, watts, taints, affinity, and reservations. If the first
+  job fits by those but not by CPU, memory, or volumes, the others lose up to one
+  second each time its turn comes.
 - A job deleted before it runs still counts toward its team's turn.
 - Changing the teams requires a restart.
 
