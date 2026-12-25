@@ -421,7 +421,7 @@ utilization, and longest wait is out of date, probably to Korral's disadvantage.
 **Korral and in-tree gang scheduling**
 
 - The stock scheduler deadlocks, and in-tree gang scheduling solves that, not Korral.
-- Without reservations Korral uses 1 to 3 points more GPUs than `gang-packed` in every
+- Without reservations Korral uses 1 to 2 points more GPUs than `gang-packed` in every
   seed under saturation, and keeps 53% of the gangs in a single rack, versus 4%.
 - Reservations cut the longest wait under saturation from 131 to 95 s, but cost 2 to 5
   points of utilization and raise the mean wait from 6.4 to 10.0 s. If jobs declare
@@ -501,7 +501,7 @@ On a Kubernetes 1.37 cluster whose API server runs with
 `--runtime-config=scheduling.k8s.io/v1beta1=true`:
 
 ```sh
-helm install korral oci://ghcr.io/asancheza/charts/korral --version 0.1.0 \
+helm install korral oci://ghcr.io/asancheza/charts/korral --version 0.2.0 \
   -n korral --create-namespace
 ```
 
