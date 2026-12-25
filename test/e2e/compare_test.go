@@ -41,7 +41,7 @@ func onEach(t *testing.T, racks, perRack int, test func(e *env)) {
 			case harness.KAI:
 				e.sched, err = c.StartKAI(ctx, root, e.dir)
 			case harness.YuniKorn:
-				e.sched, err = c.StartYuniKorn(ctx, root, e.dir, "1s")
+				e.sched, err = c.StartYuniKorn(ctx, root, e.dir, "1s", harness.YuniKornHard)
 			}
 			e.must(err)
 			t.Cleanup(func() {

@@ -1,0 +1,8 @@
+{
+  "Variant": "yunikorn",
+  "Nodes": 1000,
+  "Pods": 6000,
+  "Seconds": 41.359720458,
+  "PodsPerSecond": 145.06867874247084,
+  "SchedulerCPUSecs": 53.888025
+}

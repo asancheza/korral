@@ -1,0 +1,10 @@
+{
+  "Variant": "yunikorn",
+  "Seed": 1,
+  "Research": 0.49988663302304664,
+  "Product": 0.49989011997304705,
+  "Queued": {
+    "product": 359,
+    "research": 366
+  }
+}

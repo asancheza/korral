@@ -1,0 +1,10 @@
+{
+  "Variant": "plugin-noreserve",
+  "Seed": 1,
+  "Research": 0.7986158405589843,
+  "Product": 0.17948259869765623,
+  "Queued": {
+    "product": 469,
+    "research": 261
+  }
+}

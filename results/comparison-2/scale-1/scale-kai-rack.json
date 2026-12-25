@@ -1,0 +1,8 @@
+{
+  "Variant": "kai-rack",
+  "Nodes": 1000,
+  "Pods": 6000,
+  "Seconds": 36.844792708,
+  "PodsPerSecond": 162.84526412051812,
+  "SchedulerCPUSecs": 81.063101
+}

@@ -51,8 +51,10 @@ type Cluster struct {
 	kubernetes.Interface
 	Kubeconfig string
 	// System fija cómo se crean los trabajos; lo cambia el arranque de cada uno.
-	System  System
-	dynamic dynamic.Interface
+	System System
+	// GangPolicy es el plazo y el estilo de los placeholders de YuniKorn.
+	GangPolicy string
+	dynamic    dynamic.Interface
 }
 
 func Connect(kubeconfig string) (*Cluster, error) {
@@ -267,7 +269,7 @@ func (c *Cluster) CreateJob(ctx context.Context, j Job) error {
 		case c.System == KAI:
 			kaiPod(pod, j)
 		case c.System == YuniKorn:
-			if errs[i] = yunikornPod(pod, j); errs[i] != nil {
+			if errs[i] = yunikornPod(pod, j, c.GangPolicy); errs[i] != nil {
 				return
 			}
 		case !j.Single:

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
@@ -23,6 +24,7 @@ type variant struct {
 	// config es la de kube-scheduler; en Volcano, la de su scheduler. Kueue usa
 	// siempre config/packed.yaml.
 	name, config, gates string
+	gangPolicy          string // solo YuniKorn; vacío = YuniKornHard
 	system              harness.System
 	args                map[string]any
 	// rackConstraint exige un rack a los gangs que caben en uno: es la única
@@ -53,6 +55,7 @@ var variants = []variant{
 	{name: "kai-rack", system: harness.KAI, rackConstraint: true},
 	{name: "yunikorn", system: harness.YuniKorn, config: "1s"},
 	{name: "yunikorn-100ms", system: harness.YuniKorn, config: "100ms"},
+	{name: "yunikorn-soft", system: harness.YuniKorn, config: "100ms", gangPolicy: harness.YuniKornSoft},
 }
 
 func start(ctx context.Context, c *harness.Cluster, v variant, dir string) (*harness.Scheduler, error) {
@@ -64,7 +67,7 @@ func start(ctx context.Context, c *harness.Cluster, v variant, dir string) (*har
 	case harness.KAI:
 		return c.StartKAI(ctx, ".", dir)
 	case harness.YuniKorn:
-		return c.StartYuniKorn(ctx, ".", dir, v.config)
+		return c.StartYuniKorn(ctx, ".", dir, v.config, cmp.Or(v.gangPolicy, harness.YuniKornHard))
 	}
 	return c.StartScheduler("bin/gpu-scheduler", v.config, dir, v.gates, v.args)
 }

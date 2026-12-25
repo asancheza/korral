@@ -23,8 +23,11 @@ on it (`PodGroup`, `scheduling.k8s.io/v1beta1`) and adds:
 ## Results
 
 512 simulated GPUs (8 racks × 8 nodes × 8 GPUs), the same workload for every
-variant, and three seeds. Each cell is the mean (minimum–maximum). All variants
-were measured in the same campaign, with the scheduler code of commit `025fc6c`.
+variant, and three seeds. Each cell is the mean (minimum–maximum). There were two
+campaigns, both with the scheduler code of commit `025fc6c`: the first one covers
+in-tree, Kueue, and Volcano, and the [second one](#kai-and-yunikorn) covers KAI and
+YuniKorn and repeats three variants as a reference. Compare variants within a
+campaign, not across them.
 
 | Variant | What runs |
 |---|---|
@@ -114,6 +117,77 @@ One earlier round was discarded: an etcd stall in the test cluster left 40 pods
 unplaced with Kueue. The details are in
 [`results/comparison/scale-discarded`](results/comparison/scale-discarded/README.md).
 
+### KAI and YuniKorn
+
+Second campaign: same workload, seeds, and metrics, on a new cluster for each block.
+
+| Variant | What runs |
+|---|---|
+| `kai`, `kai-rack` | KAI Scheduler v0.22.0; rack preferred, and required |
+| `yunikorn` | Apache YuniKorn v1.10.0 with its default 1 s interval and `Hard` gangs |
+| `yunikorn-100ms` | `yunikorn` with a 100 ms interval |
+| `yunikorn-soft` | `yunikorn-100ms`, and a gang not placed in 20 s goes on pod by pod |
+
+Load 1.1 (240 jobs):
+
+| Variant | Useful utilization (%) | Mean wait (s) | Max wait (s) | Mean wait, ≥64 GPUs (s) | Gangs in a single rack (%) | Unfinished jobs |
+|---|---:|---:|---:|---:|---:|---:|
+| gang-packed | 80.9 (75.6–87.1) | 2.3 (1.6–2.9) | 84.7 (70.0–104.4) | 14.5 (8.1–18.8) | 3 (2–5) | 0 |
+| plugin-noreserve | 79.9 (73.9–85.6) | 2.6 (1.8–3.3) | 66.4 (59.3–80.0) | 15.4 (10.7–19.4) | 78 (69–85) | 0 |
+| plugin | 74.4 (69.3–80.3) | 3.2 (1.8–4.1) | 49.6 (38.6–64.1) | 18.9 (10.4–27.3) | 78 (73–83) | 0 |
+| kai | 81.5 (74.5–87.9) | 2.9 (1.4–3.8) | 46.8 (27.3–61.5) | 12.6 (4.9–18.3) | 74 (62–83) | 0 |
+| kai-rack | 79.5 (73.4–87.2) | 3.2 (1.7–4.2) | 44.3 (30.2–54.3) | 16.5 (6.7–27.9) | 100 | 0 |
+| yunikorn | 58.0 (46.6–71.9) | 32.1 (10.4–65.2) | 110.4 (46.6–200.4) | 60.0 (14.6–132.3) | 27 (22–37) | 25 (0–74) |
+| yunikorn-100ms | 63.3 (53.8–80.2) | 25.1 (4.2–53.7) | 103.5 (30.2–200.1) | 49.8 (7.0–113.1) | 19 (14–23) | 22 (0–66) |
+| yunikorn-soft | 63.6 (53.9–78.4) | 12.6 (6.1–20.5) | 59.9 (50.6–74.9) | 24.2 (10.4–42.2) | 21 (11–27) | 0 |
+
+Load 1.5, saturated (400 jobs):
+
+| Variant | Useful utilization (%) | Mean wait (s) | Max wait (s) | Mean wait, ≥64 GPUs (s) | Gangs in a single rack (%) | Unfinished jobs |
+|---|---:|---:|---:|---:|---:|---:|
+| gang-packed | 88.7 (83.8–93.6) | 8.0 (7.9–8.1) | 139.2 (124.4–149.3) | 48.9 (47.8–50.0) | 5 (4–6) | 0 |
+| plugin-noreserve | 88.2 (83.9–92.8) | 7.6 (7.4–7.8) | 162.8 (149.6–174.1) | 47.2 (44.9–50.0) | 57 (54–64) | 0 |
+| plugin | 79.9 (76.1–84.8) | 12.2 (10.9–13.4) | 116.7 (116.3–117.1) | 61.8 (59.3–65.6) | 66 (57–74) | 0 |
+| kai | 89.2 (85.3–93.0) | 11.7 (9.1–14.2) | 122.6 (109.9–133.9) | 46.1 (44.0–47.2) | 54 (53–54) | 0 |
+| kai-rack | 85.1 (82.2–89.3) | 9.9 (9.5–10.3) | 109.3 (102.3–123.2) | 63.1 (60.2–67.1) | 100 | 0 |
+| yunikorn | 33.1 (29.9–38.6) | 108.9 (92.7–131.3) | 250.8 (237.1–258.0) | 159.5 (157.9–162.6) | 30 (22–42) | 196 (168–221) |
+| yunikorn-100ms | 40.6 (20.3–67.6) | 97.2 (63.5–125.5) | 227.4 (173.4–258.2) | 143.7 (95.1–192.5) | 27 (12–43) | 156 (46–226) |
+| yunikorn-soft | 50.5 (36.7–66.9) | 66.8 (42.7–92.8) | 180.0 (114.2–253.2) | 111.3 (62.0–170.8) | 23 (12–41) | 78 (0–182) |
+
+Unfinished jobs count with the time they had waited when the run was cut off, so
+the YuniKorn waits are lower than the real ones.
+
+Sharing between teams, with the same test as above:
+
+| Variant | First team (% of GPUs) | Late team (% of GPUs) | Idle (%) |
+|---|---:|---:|---:|
+| gang-packed | 46.9 (42.9–49.3) | 50.9 (48.6–54.9) | 2.2 (2.1–2.3) |
+| plugin-noreserve | 78.1 (75.9–79.9) | 19.8 (17.9–22.1) | 2.1 (2.0–2.2) |
+| kai | 47.1 (47.1–47.2) | 47.2 (47.1–47.4) | 5.6 (5.4–5.8) |
+| yunikorn | 49.9 (49.9–50.0) | 50.0 (50.0–50.1) | 0.0 |
+| yunikorn-100ms | 50.0 | 50.0 | 0.0 |
+
+Throughput, 1000 nodes and 6000 pods:
+
+| Variant | Seconds | Pods/s | CPU (s) |
+|---|---:|---:|---:|
+| gang-packed | 23.6 (22.6–25.3) | 255 (237–265) | 52 (51–54) |
+| plugin-noreserve | 30.1 (29.5–30.8) | 199 (195–204) | 65 (65–66) |
+| plugin | 30.3 (30.1–30.4) | 198 (197–199) | 66 |
+| kai | 36.8 (36.4–37.5) | 163 (160–165) | 82 (82–83) |
+| kai-rack | 36.8 (36.1–37.4) | 163 (160–166) | 81 (81–82) |
+| yunikorn | 42.3 (39.7–45.7) | 142 (131–151) | 55 (43–68) |
+| yunikorn-100ms | 39.5 (39.2–40.0) | 152 (150–153) | 44 (42–45) |
+
+**Why YuniKorn leaves jobs unfinished.** It places a gang by reserving its nodes one
+by one with placeholder pods, and several gangs can do so at once. In the runs that
+got stuck, the logs show 12 to 19 partly placed gangs holding all or nearly all of
+the 512 GPUs, with none able to finish. Only the placeholder timeout breaks that, and
+its default (15 minutes) is longer than a whole run here, because time is compressed.
+That is why `yunikorn-soft` exists: it finishes every job at load 1.1 and one of three seeds under saturation,
+but gives up the all-or-nothing guarantee. `Hard` gangs with a short timeout, and
+something that resubmits the failed jobs, were not measured.
+
 ### Conclusions
 
 **Korral and Kueue**
@@ -137,8 +211,30 @@ unplaced with Kueue. The details are in
   the longest wait better (128 and 159 s), and shares evenly between teams.
 - Korral with reservations uses 4 to 6 points less than Volcano under saturation,
   and large gangs wait longer (58 and 49 s).
-- When the rack is required, Volcano is the best option measured: 84% utilization
-  under saturation, versus 82% in-tree and 79% with Kueue. Korral only prefers it.
+- When the rack is required, Volcano is the best of its campaign: 84% utilization
+  under saturation, versus 82% in-tree and 79% with Kueue. KAI got 85% in the second
+  one. Korral only prefers the rack.
+
+**Korral and KAI**
+
+- KAI is the strongest of the alternatives, and better than Korral in most metrics.
+  Without reservations Korral uses slightly fewer GPUs in every seed: about 2 points
+  at load 1.1 and 1 under saturation. With reservations it uses 5 to 10 points less.
+- KAI limits the longest wait better than Korral without reservations (123 and 163 s
+  under saturation) and about as well as with them, without paying in utilization.
+- KAI shares evenly between teams, and can require a rack at 85% utilization.
+- Without reservations, jobs wait less on average with Korral under saturation in
+  every seed (7.6 and 11.7 s), because small jobs start sooner. At load 1.1 there is
+  no clear difference. Gangs in a single rack are similar (57% and 54%).
+- Korral places 20% more pods per second with less CPU.
+
+**Korral and YuniKorn**
+
+- Korral finishes every job and YuniKorn does not, for the reason above. On this
+  workload of many large gangs, its utilization is 16 points lower or more on average.
+- YuniKorn does not place gangs by rack: 19–30% end up in one, versus 57–78%.
+- YuniKorn has the best sharing measured: half for each team, with no idle GPUs.
+  That test has no gangs, which suggests that gangs are what holds it back here.
 
 **Korral and in-tree gang scheduling**
 
@@ -151,10 +247,11 @@ unplaced with Kueue. The details are in
   unknown and they cannot be backfilled.
 
 **Throughput.** Korral places about 200 pods per second: a quarter less than
-`gang-packed`, 40% less than Kueue, and 60% more than Volcano.
+`gang-packed`, 40% less than Kueue, 60% more than Volcano, and 20 to 40% more than KAI
+and YuniKorn.
 
 **Which one to use.** If you need fair sharing between teams or something proven in
-production, use Kueue or Volcano. Korral is worth trying if you want to stay on the
+production, use Kueue, Volcano, or KAI. Korral is worth trying if you want to stay on the
 kube-scheduler framework and keep gangs together without requiring it. Start with
 `reserveAfter: 0s`.
 
@@ -168,15 +265,28 @@ kube-scheduler framework and keep gangs together without requiring it. Start wit
 - **Volcano** replaces kube-scheduler. Two queues with equal weight, `binpack` on
   GPUs, and `network-topology-aware`. Its default `enqueue` action lets a gang that
   does not fit hold back others that do, so it is measured both ways.
-- The configuration is in `config/kueue` and `config/volcano`. Gangs and required
-  racks were checked in both before measuring (`TestExternos*` in `test/e2e`).
+- **KAI** replaces kube-scheduler. Two queues with half the GPUs each and unlimited
+  borrowing, bin packing, and rack topology. Its scheduler, binder, and PodGroup and
+  queue controllers run; its operator, webhooks, and pod grouper do not. Only the
+  `allocate` and `stalegangeviction` actions are on, so consolidation and reclaim,
+  two of its strengths, are not measured.
+- **YuniKorn** replaces kube-scheduler. Two queues with half the GPUs guaranteed and no
+  cap, FIFO inside each one (its gang scheduling asks for it), and `binpacking` by GPUs.
+  It has no rack topology for gangs, so there is no `-rack` variant. Its placeholders
+  hold GPUs that these tables do not count as used.
+- The configuration is in `config/{kueue,volcano,kai,yunikorn}`. Gangs, queues, and
+  required racks (where they exist) were checked in each one before measuring
+  (`TestExternos*` in `test/e2e`).
 - **Compatibility.** Kueue v0.21.2 is built against Kubernetes 1.37. Volcano v1.16.1 is
   built against 1.36 and **does not declare support for 1.37**. It worked on 1.37.4
-  here, but it is not a supported combination.
+  here, but it is not a supported combination. The same goes for KAI v0.22.0 (built
+  against 1.35, validated up to 1.36.1) and YuniKorn v1.10.0 (built against 1.36,
+  supported up to 1.36).
 - The controllers run on the host, like Korral, not in pods. Kueue has one change
   over its tag: the path of the metrics certificate.
 - Details that favor the others: the harness marks finished pods as `Succeeded` only
-  for Kueue, and creates Volcano's PodGroups directly, without its webhooks. In the
+  for Kueue, and creates the PodGroups of Volcano and KAI directly, without their
+  webhooks or pod grouper. In the
   throughput test Kueue registers the jobs before the clock starts, although that
   counts in its CPU.
 - Preemption between teams is not enabled in any of them, and it is not measured.
@@ -187,8 +297,8 @@ kube-scheduler framework and keep gangs together without requiring it. Start wit
   training runs in a single rack is not measured.
 - Time is compressed (jobs of 4 to 40 s) and backoff is set to 1 s for every
   kube-scheduler variant, while the stock maximum is 10 s. Fixed costs weigh more
-  than they would with jobs of hours, such as Volcano's 1 s cycle or Kueue's
-  admission step.
+  than they would with jobs of hours, such as the 1 s cycle of
+  Volcano, KAI, and YuniKorn, or Kueue's admission step.
 - The workload is synthetic, and three seeds are too few for small differences.
 - Everything ran on one laptop. During seed 1 of load 1.1 it was also doing other
   work, so that seed is noisier.
@@ -244,9 +354,9 @@ go test -race ./pkg/...
 hack/cluster.sh up
 go test -tags e2e -v -count=1 -timeout 15m ./test/e2e
 
-hack/compare.sh build          # Kueue and Volcano, from their tags
+hack/compare.sh build          # Kueue, Volcano, KAI, and YuniKorn, from their tags
 hack/compare.sh install        # their CRDs
-bin/bench run                  # 11 variants, about 2 h
+bin/bench run                  # 16 variants, about 3 h
 bin/bench run -out results/mine -load 1.5 -jobs 400 \
   -variants gang-packed,plugin-noreserve,kueue,volcano   # any subset
 bin/bench share
@@ -256,11 +366,12 @@ hack/cluster.sh down
 ```
 
 The e2e tests include killing the scheduler with `kill -9` under load. The raw
-data behind the tables is in `results/comparison/`; `results/` and
+data behind the tables is in `results/comparison/` and `results/comparison-2/`
+(KAI and YuniKorn); `results/` and
 `results/saturated/` hold an earlier run without Kueue and Volcano. The plugin configuration is in `config/plugin.yaml`.
 
 Versions: Kubernetes 1.37.4 (`k8s.io/*` v0.37.4), KWOK v0.8.0,
-Kueue v0.21.2, and Volcano v1.16.1. The placement
+Kueue v0.21.2, Volcano v1.16.1, KAI v0.22.0, and YuniKorn v1.10.0. The placement
 interfaces are recent: upgrading requires reviewing the plugin.
 
 ## License
