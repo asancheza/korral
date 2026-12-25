@@ -66,7 +66,7 @@ jobs:
           tags: ghcr.io/asancheza/korral:ci
           build-args: VERSION=ci
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: type=gha,mode=max,ignore-error=true
       - name: kind cluster
         run: |
           curl -fsSL -o /tmp/kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
