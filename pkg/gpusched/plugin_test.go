@@ -167,9 +167,7 @@ func deadline(pod *v1.Pod, seconds, grace int64) *v1.Pod {
 }
 
 func TestBackfill(t *testing.T) {
-	clock := time.Now()
-	now = func() time.Time { return clock }
-	defer func() { now = time.Now }()
+	clock := fakeClock(t)
 
 	r := newReservations(time.Hour, klog.Background(), func(map[string]*v1.Pod) {})
 	r.reserve("gang/ns/g", "t", 5, []string{"n1"}, nil, clock.Add(60*time.Second))
@@ -195,7 +193,7 @@ func TestBackfill(t *testing.T) {
 	if enters(deadline(testPod("after-early", 5), 40, 0)) || !enters(deadline(testPod("short", 5), 20, 0)) {
 		t.Error("once the time is brought forward, only jobs that end before the new one enter")
 	}
-	clock = clock.Add(31 * time.Second)
+	advance(31 * time.Second)
 	if enters(deadline(testPod("late", 5), 1, 0)) {
 		t.Error("no backfill after the expected time")
 	}
@@ -213,9 +211,7 @@ func TestLongestPod(t *testing.T) {
 
 func TestJobMetrics(t *testing.T) {
 	registerMetrics()
-	clock := time.Now()
-	now = func() time.Time { return clock }
-	defer func() { now = time.Now }()
+	clock := fakeClock(t)
 	exists, gone := func() bool { return true }, func() bool { return false }
 
 	jobs := newJobTracker()

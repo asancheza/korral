@@ -20,9 +20,8 @@ import (
 
 func TestCompaction(t *testing.T) {
 	type cluster struct {
-		h     *fakeHandle
-		clock *time.Time
-		pods  []*v1.Pod
+		h    *fakeHandle
+		pods []*v1.Pod
 	}
 	for _, c := range []struct {
 		name  string
@@ -36,7 +35,7 @@ func TestCompaction(t *testing.T) {
 	}{
 		{name: "moves the small pod", args: `{"maxMoves":1}`, moved: []string{"small"}, held: true},
 		{name: "off by default", args: `{}`},
-		{name: "not yet", args: `{"maxMoves":1}`, setup: func(c *cluster) { *c.clock = c.clock.Add(-45 * time.Second) }},
+		{name: "not yet", args: `{"maxMoves":1}`, setup: func(c *cluster) { advance(-45 * time.Second) }},
 		{name: "not accepted", args: `{"maxMoves":1}`, setup: func(c *cluster) { c.pods[0].Annotations = nil }},
 		{name: "without a controller", args: `{"maxMoves":1}`, setup: func(c *cluster) { c.pods[0].OwnerReferences = nil }},
 		{name: "higher priority", args: `{"maxMoves":1}`, setup: func(c *cluster) { c.pods[0].Spec.Priority = new(int32(10)) }},
@@ -66,12 +65,12 @@ func TestCompaction(t *testing.T) {
 
 			// One small pod in r00; r01 only has room for that pod.
 			g := h.gang(t, "a", "big", 8, 8)
-			g.PodGroup.CreationTimestamp = metav1.NewTime(*clock)
-			*clock = clock.Add(90 * time.Second)
+			g.PodGroup.CreationTimestamp = metav1.NewTime(clock)
+			advance(90 * time.Second)
 			small := h.pod(t, "b", "small", 2)
 			small.Annotations = map[string]string{"korral.io/movable": "true"}
 			small.OwnerReferences = []metav1.OwnerReference{{Kind: "ReplicaSet", Name: "small", Controller: new(true)}}
-			state := &cluster{h: h, clock: clock, pods: []*v1.Pod{small}}
+			state := &cluster{h: h, pods: []*v1.Pod{small}}
 			for i := 8; i < 15; i++ {
 				state.pods = append(state.pods, h.pod(t, "b", "full"+h.nodes[i].Name, 8))
 			}

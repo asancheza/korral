@@ -7,6 +7,8 @@ import (
 	"math/rand"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,11 +35,14 @@ type fakeHandle struct {
 	nodes   []*v1.Node
 	bound   []*v1.Pod
 	groups  []*schedulingv1beta1.PodGroup
-	woken   []string
 	client  *fake.Clientset
 	events  *events.FakeRecorder
 
 	snapshot fwk.SharedLister
+
+	// The timer of the turns also activates pods.
+	mu    sync.Mutex
+	woken []string
 }
 
 func (h *fakeHandle) SharedInformerFactory() informers.SharedInformerFactory { return h.factory }
@@ -50,10 +55,21 @@ func (h *fakeHandle) SnapshotSharedLister() fwk.SharedLister {
 	return h.snapshot
 }
 func (h *fakeHandle) Activate(_ klog.Logger, pods map[string]*v1.Pod) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	for _, p := range pods {
 		h.woken = append(h.woken, p.Name)
 	}
 	slices.Sort(h.woken)
+}
+
+// takeWoken returns the pods activated since the last call.
+func (h *fakeHandle) takeWoken() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	woken := h.woken
+	h.woken = nil
+	return woken
 }
 
 func fakePlugin(t testing.TB, args string, nodes int) (*Plugin, *fakeHandle) {
@@ -122,17 +138,35 @@ func (pl *Plugin) try(pod *v1.Pod) bool {
 
 const twoTeams = `{"reserveAfter":"0s","teams":[{"name":"a","namespaces":["a"]},{"name":"b","namespaces":["b"]}]}`
 
-func fakeClock(t *testing.T) *time.Time {
-	clock := time.Unix(1_800_000_000, 0)
-	now = func() time.Time { return clock }
-	t.Cleanup(func() { now = time.Now })
-	return &clock
+// fakeNow replaces the clock when set. Timers left by a test may read the clock
+// at any time, so now itself is assigned only once.
+var fakeNow atomic.Pointer[time.Time]
+
+func init() {
+	now = func() time.Time {
+		if t := fakeNow.Load(); t != nil {
+			return *t
+		}
+		return time.Now()
+	}
+}
+
+func advance(d time.Duration) {
+	t := now().Add(d)
+	fakeNow.Store(&t)
+}
+
+func fakeClock(t *testing.T) time.Time {
+	start := time.Unix(1_800_000_000, 0)
+	fakeNow.Store(&start)
+	t.Cleanup(func() { fakeNow.Store(nil) })
+	return start
 }
 
 // The hole is for the team that uses less, even if a job from the other one is
 // tried first, and the job that gave way is woken when the first has its turn.
 func TestTurn(t *testing.T) {
-	clock := fakeClock(t)
+	fakeClock(t)
 	pl, h := fakePlugin(t, twoTeams, 2)
 	h.bind(h.pod(t, "a", "running", 8), "n000")
 	a := h.pod(t, "a", "a1", 4)
@@ -143,27 +177,26 @@ func TestTurn(t *testing.T) {
 	if pl.try(a) {
 		t.Fatal("a1 took the hole that is for b1")
 	}
-	if !slices.Equal(h.woken, []string{"b1"}) {
-		t.Fatalf("woken %v, want b1", h.woken)
+	if woken := h.takeWoken(); !slices.Equal(woken, []string{"b1"}) {
+		t.Fatalf("woken %v, want b1", woken)
 	}
-	h.woken = nil
 	if !pl.try(b) {
 		t.Fatal("b1 did not get its turn")
 	}
-	if !slices.Equal(h.woken, []string{"a1"}) {
-		t.Fatalf("woken %v, want a1, which also fits", h.woken)
+	if woken := h.takeWoken(); !slices.Equal(woken, []string{"a1"}) {
+		t.Fatalf("woken %v, want a1, which also fits", woken)
 	}
 	// b1 is still being bound: it does not hold a1 back.
 	if !pl.try(a) {
 		t.Fatal("a1 gave way to a job that already had its turn")
 	}
 	// A rejected job gets another turn later.
-	*clock = clock.Add(5 * time.Second)
+	advance(5 * time.Second)
 	if pl.try(a) {
 		t.Fatal("b1 did not recover its turn")
 	}
 	// If it is not tried, it does not hold the rest back forever.
-	*clock = clock.Add(patience + time.Millisecond)
+	advance(patience + time.Millisecond)
 	if !pl.try(a) {
 		t.Fatal("a1 is still waiting for a job that nobody tries")
 	}
@@ -190,12 +223,12 @@ func TestTurnGang(t *testing.T) {
 	}
 	// big does not give way, so that it can try preemption, and wakes the first
 	// that fits. ga no longer does.
-	h.woken = nil
+	h.takeWoken()
 	if s := try(big); !s.IsSuccess() {
 		t.Fatalf("big: %v", s)
 	}
-	if !slices.Equal(h.woken, []string{"gb-0"}) {
-		t.Fatalf("woken %v, want gb", h.woken)
+	if woken := h.takeWoken(); !slices.Equal(woken, []string{"gb-0"}) {
+		t.Fatalf("woken %v, want gb", woken)
 	}
 	// Preemption repeats the attempt without the victims: it cannot give way.
 	try(a)
@@ -216,7 +249,7 @@ func TestTurnGang(t *testing.T) {
 // order; those left behind keep low tags, and by tag alone they would all go
 // ahead of the second team.
 func TestTurnSharing(t *testing.T) {
-	clock := fakeClock(t)
+	fakeClock(t)
 	pl, h := fakePlugin(t, twoTeams, 16)
 	rng := rand.New(rand.NewSource(1))
 	var queue []*v1.Pod
@@ -235,7 +268,7 @@ func TestTurnSharing(t *testing.T) {
 	share := map[string]int{}
 	arrive("a", 180)
 	for second := range 50 {
-		*clock = clock.Add(time.Second)
+		advance(time.Second)
 		if second == 20 {
 			arrive("b", 140)
 		}
