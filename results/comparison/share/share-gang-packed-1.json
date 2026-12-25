@@ -1,0 +1,10 @@
+{
+  "Variant": "gang-packed",
+  "Seed": 1,
+  "Research": 0.45887262843164056,
+  "Product": 0.5189616916679688,
+  "Queued": {
+    "product": 344,
+    "research": 390
+  }
+}

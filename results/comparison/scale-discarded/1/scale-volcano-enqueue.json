@@ -1,0 +1,8 @@
+{
+  "Variant": "volcano-enqueue",
+  "Nodes": 1000,
+  "Pods": 6000,
+  "Seconds": 49.021974167,
+  "PodsPerSecond": 122.39409166918057,
+  "SchedulerCPUSecs": 98.194835
+}

@@ -1,0 +1,10 @@
+{
+  "Variant": "kueue",
+  "Seed": 1,
+  "Research": 0.43014347664570296,
+  "Product": 0.4333772738605468,
+  "Queued": {
+    "product": 390,
+    "research": 414
+  }
+}

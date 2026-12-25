@@ -1,0 +1,8 @@
+{
+  "Variant": "gang",
+  "Nodes": 1000,
+  "Pods": 6000,
+  "Seconds": 21.760308334,
+  "PodsPerSecond": 275.731387069784,
+  "SchedulerCPUSecs": 44.200205
+}

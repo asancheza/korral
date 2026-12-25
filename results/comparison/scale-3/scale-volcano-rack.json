@@ -1,0 +1,8 @@
+{
+  "Variant": "volcano-rack",
+  "Nodes": 1000,
+  "Pods": 6000,
+  "Seconds": 47.178745958,
+  "PodsPerSecond": 127.17591106260832,
+  "SchedulerCPUSecs": 95.649507
+}

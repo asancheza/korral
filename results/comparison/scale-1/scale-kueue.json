@@ -1,0 +1,8 @@
+{
+  "Variant": "kueue",
+  "Nodes": 1000,
+  "Pods": 6000,
+  "Seconds": 19.044063958,
+  "PodsPerSecond": 315.05880326974693,
+  "SchedulerCPUSecs": 71.975051
+}

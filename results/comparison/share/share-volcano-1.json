@@ -1,0 +1,10 @@
+{
+  "Variant": "volcano",
+  "Seed": 1,
+  "Research": 0.4703731066886716,
+  "Product": 0.4741613771976563,
+  "Queued": {
+    "product": 369,
+    "research": 373
+  }
+}

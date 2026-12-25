@@ -1,0 +1,8 @@
+{
+  "Variant": "kueue-rack",
+  "Nodes": 1000,
+  "Pods": 6000,
+  "Seconds": 20.828662167,
+  "PodsPerSecond": 288.0645886852076,
+  "SchedulerCPUSecs": 76.27065
+}

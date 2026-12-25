@@ -1,0 +1,8 @@
+{
+  "Variant": "volcano",
+  "Nodes": 1000,
+  "Pods": 6000,
+  "Seconds": 48.322564,
+  "PodsPerSecond": 124.16559684208809,
+  "SchedulerCPUSecs": 97.463735
+}

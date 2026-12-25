@@ -1,0 +1,8 @@
+{
+  "Variant": "default",
+  "Nodes": 1000,
+  "Pods": 6000,
+  "Seconds": 5.921155208,
+  "PodsPerSecond": 1013.3157786327698,
+  "SchedulerCPUSecs": 24.880776
+}
