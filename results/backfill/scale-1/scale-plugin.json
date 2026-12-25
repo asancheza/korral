@@ -1,0 +1,8 @@
+{
+  "Variant": "plugin",
+  "Nodes": 1000,
+  "Pods": 6000,
+  "Seconds": 30.102601959,
+  "PodsPerSecond": 199.31831833580534,
+  "SchedulerCPUSecs": 66.666274
+}

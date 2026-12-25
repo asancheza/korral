@@ -16,7 +16,7 @@ on it (`PodGroup`, `scheduling.k8s.io/v1beta1`) and adds:
 |---|---|---|
 | All-or-nothing gangs | Yes | Uses the in-tree one |
 | Rack topology | Required or nothing | Also preferred: as few racks as possible |
-| Queue order | Priority and age | Priority; weighted sharing between teams is [not working yet](#sharing-between-teams) |
+| Queue order | Priority and age | Priority; weighted sharing between teams, [improved but not even yet](#backfill-and-sharing) |
 | GPU limit | `ResourceQuota` rejects at creation | The job waits in the queue until there is quota |
 | Large gang that never fits | No protection | Reserves nodes after a configurable wait and backfills them |
 | Failing nodes | Taints | Also keeps large jobs off suspect nodes |
@@ -25,11 +25,16 @@ on it (`PodGroup`, `scheduling.k8s.io/v1beta1`) and adds:
 ## Results
 
 512 simulated GPUs (8 racks × 8 nodes × 8 GPUs), the same workload for every
-variant, and three seeds. Each cell is the mean (minimum–maximum). There were two
-campaigns, both with the scheduler code of commit `025fc6c`: the first one covers
-in-tree, Kueue, and Volcano, and the [second one](#kai-and-yunikorn) covers KAI and
-YuniKorn and repeats three variants as a reference. Compare variants within a
-campaign, not across them.
+variant, and three seeds. Each cell is the mean (minimum–maximum). There were three
+campaigns; compare variants within one, not across them.
+
+1. In-tree, Kueue, and Volcano. Scheduler code of commit `025fc6c`.
+2. [KAI and YuniKorn](#kai-and-yunikorn), with three variants repeated as a reference.
+   Same commit, `025fc6c`.
+3. [Backfill and sharing](#backfill-and-sharing): the current code, `a66cd2d`.
+
+The figures against other systems are for `025fc6c`, without backfill and with the
+old sharing. They were not measured again.
 
 | Variant | What runs |
 |---|---|
@@ -92,9 +97,10 @@ jobs 20 s later. Both still have a queue at the end, so each should get half.
 | volcano | 47.1 (47.0–47.2) | 47.3 (47.2–47.4) | 5.6 (5.4–5.7) |
 | volcano-enqueue | 45.9 (45.2–46.8) | 46.8 (46.3–47.1) | 7.3 (6.8–7.7) |
 
-**Korral's sharing does not work in this version.** The late team gets a fifth of
-the GPUs instead of half, in all three seeds. The queue advances its virtual clock
-when jobs are admitted out of order, which penalizes the team that arrives later.
+**Korral's sharing does not work in `025fc6c`** (see
+[the fix](#backfill-and-sharing)). The late team gets a fifth of the GPUs instead of
+half, in all three seeds. The queue advances its virtual clock when jobs are
+admitted out of order, which penalizes the team that arrives later.
 
 ### Scheduler throughput
 
@@ -190,7 +196,59 @@ That is why `yunikorn-soft` exists: it finishes every job at load 1.1 and one of
 but gives up the all-or-nothing guarantee. `Hard` gangs with a short timeout, and
 something that resubmits the failed jobs, were not measured.
 
+### Backfill and sharing
+
+Third campaign, with the code of `a66cd2d`: load 1.5, 400 jobs, and the same seeds.
+`plugin` is the "before": reservations, but no job declares its duration. In
+`plugin-backfill` every job declares its real duration plus 1 s, and in
+`plugin-backfill-3x` three times the real one plus 1 s.
+
+| Variant | Useful utilization (%) | Mean wait (s) | Max wait (s) | Mean wait, ≥64 GPUs (s) | Gangs in a single rack (%) |
+|---|---:|---:|---:|---:|---:|
+| gang-packed | 89.2 (84.9–93.5) | 8.3 (7.7–8.7) | 142.6 (114.2–159.1) | 49.2 (47.2–51.7) | 7 (3–12) |
+| plugin-noreserve | 88.1 (84.2–92.5) | 7.9 (7.5–8.2) | 156.4 (149.2–160.5) | 48.1 (45.9–50.2) | 60 (54–68) |
+| plugin | 81.6 (77.4–85.1) | 12.2 (11.0–12.8) | 125.9 (119.7–132.5) | 64.7 (56.3–79.4) | 71 (66–75) |
+| plugin-backfill | 86.2 (82.5–90.1) | 8.7 (8.5–8.9) | 126.3 (121.2–136.1) | 51.3 (49.3–52.6) | 59 (54–65) |
+| plugin-backfill-3x | 86.3 (82.6–90.6) | 7.9 (7.1–8.5) | 138.1 (137.0–139.1) | 50.5 (48.4–52.4) | 68 (60–78) |
+
+Every job finished in every run.
+
+- Backfill recovers 4 to 5 of the 5 to 7 points of utilization that reservations
+  cost, in every seed. The mean wait drops from 12.2 to 8.7 s, and from 64.7 to
+  51.3 s for large gangs.
+- It does not recover everything: utilization is still about 2 points below not
+  reserving at all.
+- The longest wait, always a large gang, is the same on average, but it changed by
+  +11, −11, and +2 s depending on the seed. A single gang can end up waiting longer.
+- Overstated durations make that worse. With three times the real one, the longest
+  wait grew in every seed, by 7 to 17 s: the reservation is only protected until
+  the declared end.
+- Fewer gangs stay in a single rack (59%, versus 71% before), about as many as
+  without reservations.
+- In `plugin-backfill` jobs declare their duration almost exactly. Real estimates
+  are worse.
+
+Sharing between teams, with the same test as above:
+
+| Variant | First team (% of GPUs) | Late team (% of GPUs) | Idle (%) |
+|---|---:|---:|---:|
+| gang-packed | 44 (41–47) | 53 (51–56) | 3 |
+| plugin-noreserve | 57 (56–57) | 41 (41–41) | 2 |
+| plugin | 50 (46–53) | 46 (43–50) | 4 |
+
+- The late team went from a fifth of the GPUs to two fifths. Two bugs were fixed: the
+  turn moved too far when jobs were admitted out of order, and a job tried while alone
+  in the queue only got its turn later, behind newer jobs.
+- **It is still not even**: without reservations the first team keeps 56 to 57%.
+- `gang-packed` has no sharing at all and gets closer to half, so this test does not
+  show a benefit from Korral's sharing. Weights other than 1 were not measured.
+
+Throughput did not change: about 200 pods per second, versus 263 for `gang-packed`.
+
 ### Conclusions
+
+The comparisons with other systems use `025fc6c`. Backfill would narrow the gap of
+Korral with reservations, but only if jobs declare their duration.
 
 **Korral and Kueue**
 
@@ -246,8 +304,8 @@ something that resubmits the failed jobs, were not measured.
   single rack, versus 5–8%.
 - Reservations are expensive. Under saturation they cut the maximum wait from 159
   to 120 s, but cost 7 points of utilization and raise the mean wait from 7.9 to
-  12.0 s, for large gangs too. Reserved nodes sit idle, because job durations are
-  unknown and they cannot be backfilled.
+  12.0 s, for large gangs too, because reserved nodes sit idle. If jobs declare
+  their duration, [backfill](#backfill-and-sharing) recovers most of that.
 
 **Throughput.** Korral places about 200 pods per second: a quarter less than
 `gang-packed`, 40% less than Kueue, 60% more than Volcano, and 20 to 40% more than KAI
@@ -256,7 +314,8 @@ and YuniKorn.
 **Which one to use.** If you need fair sharing between teams or something proven in
 production, use Kueue, Volcano, or KAI. Korral is worth trying if you want to stay on the
 kube-scheduler framework and keep gangs together without requiring it. Start with
-`reserveAfter: 0s`.
+`reserveAfter: 0s`, and turn reservations on if large gangs starve and jobs declare
+their duration.
 
 ### How the comparison was set up
 
@@ -362,7 +421,8 @@ nothing changes without GPUMend. Any tool that labels nodes works.
   if they do not fit without them. They accept more racks to avoid them.
 - `recoveredPriority: true` puts gangs recreated after a failure ahead of fair
   sharing, within the same priority. They are recognized by the `PodGroup`
-  annotation `gpumend.io/recovered-at` (RFC 3339).
+  annotation `gpumend.io/recovered-at` (RFC 3339), and are retried as soon as a pod
+  ends instead of waiting for their backoff.
 
 `recoveredPriority` is off by default because **anyone who can write that annotation
 can jump the queue**. Before enabling it, apply
@@ -409,7 +469,10 @@ measured from creation, so a restart does not shorten them; counters start at ze
 - It does not use the framework's batching, which would bypass quotas and reservations.
 - The quota is a fixed cap: it is not lent between teams.
 - There is only one reservation at a time, only for a `PodGroup` and only for lack of GPUs.
-- Sharing between teams does not work when jobs are admitted out of order (see Results).
+- Sharing between teams is not even: the team that queues first keeps an advantage
+  (see [Results](#backfill-and-sharing)).
+- In 1.37 rejected gangs only retry when their backoff ends, so freed GPUs may go to
+  whichever gang retries first, not to the next one in the queue.
 - A job deleted before it runs still counts toward its team's turn.
 - Changing the teams requires a restart.
 
@@ -438,8 +501,8 @@ hack/cluster.sh down
 ```
 
 The e2e tests include killing the scheduler with `kill -9` under load. The raw
-data behind the tables is in `results/comparison/` and `results/comparison-2/`
-(KAI and YuniKorn); `results/` and
+data behind the tables is in `results/comparison/`, `results/comparison-2/`
+(KAI and YuniKorn), and `results/backfill/`; `results/` and
 `results/saturated/` hold an earlier run without Kueue and Volcano. The plugin configuration is in `config/plugin.yaml`.
 
 Versions: Kubernetes 1.37.4 (`k8s.io/*` v0.37.4), KWOK v0.8.0,
