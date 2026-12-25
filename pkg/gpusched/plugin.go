@@ -61,6 +61,8 @@ func New(ctx context.Context, obj runtime.Object, h fwk.Handle) (fwk.Plugin, err
 	if _, err := informers.Core().V1().Pods().Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
 		UpdateFunc: func(_, obj any) {
 			if pod := obj.(*v1.Pod); pod.Spec.NodeName != "" {
+				// El evento puede llegar antes que PostBind.
+				pl.queue.admitted(podKey(pod))
 				pl.queue.forget(podKey(pod))
 			}
 		},

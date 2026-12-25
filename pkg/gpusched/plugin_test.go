@@ -62,14 +62,32 @@ func TestFairQueueReparto(t *testing.T) {
 func TestFairQueueEtiqueta(t *testing.T) {
 	q := newFairQueue()
 	a, b := &Team{Name: "a", Weight: 1}, &Team{Name: "b", Weight: 1}
-	first, second := q.tag("a1", a, 8), q.tag("a2", a, 8)
-	if q.tag("a1", a, 8) != first {
+	first := q.tag("a0", a, 8)
+	for i := 1; i < 10; i++ {
+		q.tag(fmt.Sprint("a", i), a, 8)
+	}
+	if q.tag("a0", a, 8) != first {
 		t.Error("la etiqueta cambió al consultarla otra vez")
 	}
-	// Un equipo inactivo no acumula crédito por el tiempo que no pidió nada.
-	q.admitted("a2")
-	if got := q.tag("b1", b, 8); got != second {
-		t.Errorf("etiqueta de b = %v, se esperaba el tiempo virtual %v", got, second)
+	// Admitir fuera de orden no adelanta el tiempo virtual: b llega cuando a ha
+	// recibido 16 GPUs y le toca justo después, no detrás de a9.
+	q.admitted("a9")
+	q.admitted("a5")
+	q.admitted("a5")
+	if got := q.tag("b1", b, 8); got != 16 {
+		t.Errorf("etiqueta de b = %v, se esperaba 16", got)
+	}
+}
+
+// Un equipo inactivo no acumula crédito, y un trabajo borrado sin entrar no
+// deja al equipo contado como activo.
+func TestFairQueueColaVacia(t *testing.T) {
+	q := newFairQueue()
+	a, b := &Team{Name: "a", Weight: 1}, &Team{Name: "b", Weight: 1}
+	q.tag("a1", a, 100)
+	q.forget("a1")
+	if x, y := q.tag("a2", a, 8), q.tag("b1", b, 8); x != y {
+		t.Errorf("etiquetas %v y %v, deberían empatar tras vaciarse la cola", x, y)
 	}
 }
 
