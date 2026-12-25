@@ -43,7 +43,9 @@ type reservation struct {
 	team     string
 	priority int32
 	nodes    sets.Set[string]
-	timer    *time.Timer
+	// watts son los que el gang necesitará en cada rack con presupuesto.
+	watts map[string]int64
+	timer *time.Timer
 	// until es cuándo se vaciarán como tarde los nodos, según las duraciones
 	// declaradas. Hasta entonces caben trabajos que acaben antes (backfill). Cero
 	// significa que no se admite ninguno.
@@ -66,8 +68,33 @@ func (r *reservations) blocks(pod *v1.Pod, node string) (string, bool) {
 	if !r.held(pod, node) {
 		return "", false
 	}
+	return r.block(pod), true
+}
+
+// blocksPower es blocks para los vatios que el gang necesitará en sus racks.
+func (r *reservations) blocksPower(pod *v1.Pod) (string, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.yields(pod) {
+		return "", false
+	}
+	return r.block(pod), true
+}
+
+// powerHeld devuelve los nodos reservados y los vatios retenidos por rack, o
+// nada si el pod no tiene que respetar la reserva.
+func (r *reservations) powerHeld(pod *v1.Pod) (sets.Set[string], map[string]int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.yields(pod) {
+		return nil, nil
+	}
+	return r.active.nodes, r.active.watts
+}
+
+func (r *reservations) block(pod *v1.Pod) string {
 	r.active.blocked[pod.Namespace+"/"+pod.Name] = pod
-	return r.active.owner, true
+	return r.active.owner
 }
 
 // holds es blocks sin apuntar el pod.
@@ -78,8 +105,13 @@ func (r *reservations) holds(pod *v1.Pod, node string) bool {
 }
 
 func (r *reservations) held(pod *v1.Pod, node string) bool {
+	return r.active != nil && r.active.nodes.Has(node) && r.yields(pod)
+}
+
+// yields indica si el pod tiene que ceder ante la reserva.
+func (r *reservations) yields(pod *v1.Pod) bool {
 	a := r.active
-	if a == nil || !a.nodes.Has(node) || a.owner == entityKey(pod) || priority(pod) > a.priority {
+	if a == nil || a.owner == entityKey(pod) || priority(pod) > a.priority {
 		return false
 	}
 	d, ok := maxDuration(pod)
@@ -117,7 +149,7 @@ func (r *reservations) refresh(freeAt func(owner string, nodes sets.Set[string])
 	}
 }
 
-func (r *reservations) reserve(owner, team string, priority int32, nodes []string, until time.Time) {
+func (r *reservations) reserve(owner, team string, priority int32, nodes []string, watts map[string]int64, until time.Time) {
 	r.mu.Lock()
 	blocked := r.clear(outcomeReplaced)
 	r.active = &reservation{
@@ -125,13 +157,14 @@ func (r *reservations) reserve(owner, team string, priority int32, nodes []strin
 		team:     team,
 		priority: priority,
 		nodes:    sets.New(nodes...),
+		watts:    watts,
 		until:    until,
 		timer:    time.AfterFunc(r.ttl, func() { r.expire(owner) }),
 		blocked:  map[string]*v1.Pod{},
 	}
 	reservationsActive.WithLabelValues(team).Set(1)
 	reservedNodes.Set(float64(len(nodes)))
-	r.logger.Info("Reserva creada", "gang", owner, "nodos", nodes, "ttl", r.ttl, "backfillHasta", until)
+	r.logger.Info("Reserva creada", "gang", owner, "nodos", nodes, "vatios", watts, "ttl", r.ttl, "backfillHasta", until)
 	r.mu.Unlock()
 	r.wake(blocked)
 }

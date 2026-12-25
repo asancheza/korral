@@ -29,6 +29,7 @@ type Args struct {
 	// activeDeadlineSeconds acaba antes de que el gang pueda arrancar.
 	Backfill bool   `json:"backfill"`
 	Health   Health `json:"health"`
+	Power    Power  `json:"power"`
 	// Teams define cuotas y pesos. Un namespace sin equipo forma el suyo
 	// propio, con peso 1 y sin límite.
 	Teams []Team `json:"teams"`
@@ -58,6 +59,7 @@ func parseArgs(obj runtime.Object) (*Args, error) {
 			AvoidSuspectFrom:    64,
 			RecoveredAnnotation: "gpumend.io/recovered-at",
 		},
+		Power: Power{Annotation: "korral.io/gpu-watts"},
 	}
 	if obj != nil {
 		unknown, ok := obj.(*runtime.Unknown)
@@ -87,6 +89,9 @@ func (a *Args) validate() error {
 		return fmt.Errorf("reservationTTL debe ser positivo si hay reservas")
 	}
 	if err := a.Health.validate(); err != nil {
+		return err
+	}
+	if err := a.Power.validate(); err != nil {
 		return err
 	}
 	names, namespaces := sets.New[string](), sets.New[string]()

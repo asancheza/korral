@@ -15,10 +15,13 @@ type filterState struct {
 	request int64
 	team    *Team
 	used    int64
+	// power es nil si no hay presupuestos de energía.
+	power *powerView
 }
 
 func (s *filterState) Clone() fwk.StateData {
 	c := *s
+	c.power = s.power.clone()
 	return &c
 }
 
@@ -70,9 +73,12 @@ func (pl *Plugin) PreFilter(_ context.Context, state fwk.CycleState, pod *v1.Pod
 		}
 		s.used = used
 	}
+	var err error
+	if s.power, err = pl.power(pod); err != nil {
+		return nil, fwk.AsStatus(err)
+	}
 	if pod.Spec.SchedulingGroup == nil {
-		limit := s.team.GPULimit
-		if err := pl.trackPod(pod, s.request, limit == nil || s.used+s.request <= *limit); err != nil {
+		if err := pl.trackPod(pod, s); err != nil {
 			return nil, fwk.AsStatus(err)
 		}
 	}
@@ -82,23 +88,26 @@ func (pl *Plugin) PreFilter(_ context.Context, state fwk.CycleState, pod *v1.Pod
 
 func (pl *Plugin) PreFilterExtensions() fwk.PreFilterExtensions { return pl }
 
-// AddPod y RemovePod mantienen la cuota al día mientras la preemption prueba
+// AddPod y RemovePod mantienen la cuota y la energía al día mientras la preemption prueba
 // víctimas; sin ellos desalojaría pods sin resolver un bloqueo por cuota.
-func (pl *Plugin) AddPod(_ context.Context, state fwk.CycleState, _ *v1.Pod, added fwk.PodInfo, _ fwk.NodeInfo) *fwk.Status {
-	return pl.adjust(state, added, 1)
+func (pl *Plugin) AddPod(_ context.Context, state fwk.CycleState, _ *v1.Pod, added fwk.PodInfo, node fwk.NodeInfo) *fwk.Status {
+	return pl.adjust(state, added, node, 1)
 }
 
-func (pl *Plugin) RemovePod(_ context.Context, state fwk.CycleState, _ *v1.Pod, removed fwk.PodInfo, _ fwk.NodeInfo) *fwk.Status {
-	return pl.adjust(state, removed, -1)
+func (pl *Plugin) RemovePod(_ context.Context, state fwk.CycleState, _ *v1.Pod, removed fwk.PodInfo, node fwk.NodeInfo) *fwk.Status {
+	return pl.adjust(state, removed, node, -1)
 }
 
-func (pl *Plugin) adjust(state fwk.CycleState, pod fwk.PodInfo, sign int64) *fwk.Status {
+func (pl *Plugin) adjust(state fwk.CycleState, pod fwk.PodInfo, node fwk.NodeInfo, sign int64) *fwk.Status {
 	s, err := readFilterState(state)
 	if err != nil {
 		return fwk.AsStatus(err)
 	}
 	if pl.team(pod.GetPod().Namespace).Name == s.team.Name {
 		s.used += sign * pl.podInfoRequest(pod)
+	}
+	if rack := node.Node().Labels[pl.args.RackLabel]; s.power != nil && rack != "" {
+		s.power.add(node.Node(), rack, sign*pl.podInfoRequest(pod)*pl.args.Power.perGPU(pod.GetPod()))
 	}
 	return nil
 }
@@ -117,7 +126,7 @@ func (pl *Plugin) Filter(_ context.Context, state fwk.CycleState, pod *v1.Pod, n
 	if limit := s.team.GPULimit; limit != nil && s.used+s.request > *limit {
 		return fwk.NewStatus(fwk.Unschedulable, quotaMessage(s.team, s.used, s.request))
 	}
-	return nil
+	return pl.powerStatus(s, pod, node.Node())
 }
 
 func quotaMessage(t *Team, used, request int64) string {

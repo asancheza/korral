@@ -28,6 +28,7 @@ func TestParseArgs(t *testing.T) {
 		"peso negativo":        {`{"teams":[{"name":"a","namespaces":["x"],"weight":-1}]}`, "weight"},
 		"reserva sin duración": {`{"reserveAfter":"1m","reservationTTL":"0s"}`, "reservationTTL"},
 		"salud a medias":       {`{"health":{"avoidSuspectFrom":8}}`, ""},
+		"energía sin vatios":   {`{"power":{"rackWatts":1000}}`, "wattsPerGPU"},
 		"salud sin valor":      {`{"health":{"failedValue":""}}`, "failedValue"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -117,7 +118,7 @@ func TestReservas(t *testing.T) {
 			woken = append(woken, p.Name)
 		}
 	})
-	r.reserve("gang/ns/g", "t", 5, []string{"n1"}, time.Time{})
+	r.reserve("gang/ns/g", "t", 5, []string{"n1"}, nil, time.Time{})
 
 	if _, blocked := r.blocks(testPod("igual", 5), "n1"); !blocked {
 		t.Error("un pod de igual prioridad debe respetar la reserva")
@@ -171,7 +172,7 @@ func TestBackfill(t *testing.T) {
 	defer func() { now = time.Now }()
 
 	r := newReservations(time.Hour, klog.Background(), func(map[string]*v1.Pod) {})
-	r.reserve("gang/ns/g", "t", 5, []string{"n1"}, clock.Add(60*time.Second))
+	r.reserve("gang/ns/g", "t", 5, []string{"n1"}, nil, clock.Add(60*time.Second))
 	enters := func(p *v1.Pod) bool { _, blocked := r.blocks(p, "n1"); return !blocked }
 
 	if !enters(deadline(testPod("justo", 5), 50, 10)) {
@@ -259,14 +260,21 @@ korral_waiting_jobs{reason="quota",team="metricas"} 0
 func TestGangReason(t *testing.T) {
 	nodes := []planner.Node{{Name: "a", Rack: "r1", Free: 8, Capacity: 8}, {Name: "b", Rack: "r2", Free: 8, Capacity: 8}}
 	two := planner.Gang{Requests: []int64{8, 8}, Min: 2}
-	if got := gangReason(nodes, two, false); got != reasonReservation {
+	if got := gangReason(nodes, two, planner.Options{}); got != reasonReservation {
 		t.Errorf("cabe sin contar la reserva: %s", got)
 	}
-	if got := gangReason(nodes, two, true); got != reasonRack {
+	if got := gangReason(nodes, two, planner.Options{SingleRack: true}); got != reasonRack {
 		t.Errorf("solo falla por exigir un rack: %s", got)
 	}
-	if got := gangReason(nodes[:1], two, true); got != reasonGPUs {
+	if got := gangReason(nodes[:1], two, planner.Options{SingleRack: true}); got != reasonGPUs {
 		t.Errorf("no hay GPUs: %s", got)
+	}
+	for i := range nodes {
+		nodes[i].Feed = nodes[i].Rack
+	}
+	two.WattsPerGPU = 1000
+	if got := gangReason(nodes, two, planner.Options{Power: map[string]int64{"r1": 100}}); got != reasonPower {
+		t.Errorf("solo falla por energía: %s", got)
 	}
 }
 
@@ -306,5 +314,51 @@ func TestRecoveredAt(t *testing.T) {
 		if got := recoveredAt(value); got != want {
 			t.Errorf("%q: %v, se esperaba %v", value, got, want)
 		}
+	}
+}
+
+func TestPowerPerGPU(t *testing.T) {
+	p := Power{WattsPerGPU: 1000, RackWatts: 40_000, Racks: map[string]int64{"r1": 0}, Annotation: "w"}
+	for value, want := range map[string]int64{"700": 700, "": 1000, "0": 1000, "-5": 1000, "700W": 1000} {
+		pod := testPod("p", 0)
+		pod.Annotations = map[string]string{"w": value}
+		if got := p.perGPU(pod); got != want {
+			t.Errorf("%q: %d W, se esperaban %d", value, got, want)
+		}
+	}
+	if w, ok := p.budget("r1"); w != 0 || !ok {
+		t.Error("un cero explícito cierra el rack")
+	}
+	if _, ok := p.budget(""); ok {
+		t.Error("un nodo sin rack no tiene límite")
+	}
+}
+
+// El gang reserva n1 (8 kW en uso, que se liberarán) y necesitará 8 kW de un
+// rack de 12: fuera de sus nodos solo pueden usarse 4.
+func TestPowerReservada(t *testing.T) {
+	r := newReservations(time.Hour, klog.Background(), func(map[string]*v1.Pod) {})
+	r.reserve("gang/ns/g", "t", 5, []string{"n1"}, map[string]int64{"r1": 8000}, time.Time{})
+	node := func(name string) *v1.Node { return &v1.Node{ObjectMeta: metav1.ObjectMeta{Name: name}} }
+	view := func(p *v1.Pod) *powerView {
+		v := &powerView{total: map[string]int64{}, outside: map[string]int64{}}
+		v.nodes, v.held = r.powerHeld(p)
+		v.add(node("n1"), "r1", 8000)
+		return v
+	}
+	v := view(testPod("otro", 5))
+	if free, unheld := v.left(12_000, "r1"); free != 4000 || unheld != 4000 {
+		t.Errorf("libres %d y sin retener %d, se esperaban 4000", free, unheld)
+	}
+	c := v.clone()
+	c.add(node("n1"), "r1", -8000)
+	if free, unheld := c.left(12_000, "r1"); free != 12_000 || unheld != 4000 {
+		t.Errorf("libres %d y sin retener %d: lo que suelta n1 es para el gang", free, unheld)
+	}
+	if v.total["r1"] != 8000 {
+		t.Error("el clon comparte estado")
+	}
+	if _, unheld := view(testPod("alto", 6)).left(12_000, "r1"); unheld != 4000 {
+		t.Errorf("un pod de mayor prioridad no respeta la reserva: %d", unheld)
 	}
 }

@@ -31,7 +31,7 @@ func (pl *Plugin) GeneratePlacements(_ context.Context, _ fwk.PodGroupCycleState
 	if err != nil {
 		return nil, fwk.AsStatus(err)
 	}
-	gang := planner.Gang{Min: 1}
+	gang := planner.Gang{Min: 1, WattsPerGPU: pl.gangWatts(pods)}
 	if g := group.Spec.SchedulingPolicy.Gang; g != nil {
 		gang.Min = max(int(g.MinCount)-groupState.ScheduledPodsCount(), 1)
 	}
@@ -76,6 +76,7 @@ func (pl *Plugin) GeneratePlacements(_ context.Context, _ fwk.PodGroupCycleState
 		p := planner.Node{
 			Name: node.Name, Rack: rack, Capacity: capacity,
 			Free: capacity - n.GetRequested().GetScalarResources()[pl.resource],
+			Feed: node.Labels[pl.args.RackLabel], Watts: pl.nodeWatts(n),
 		}
 		inventory = append(inventory, p)
 		if avoid && pl.args.Health.suspect(node) {
@@ -101,11 +102,16 @@ func (pl *Plugin) GeneratePlacements(_ context.Context, _ fwk.PodGroupCycleState
 	if err != nil {
 		return nil, fwk.AsStatus(err)
 	}
+	power, err := pl.power(longest)
+	if err != nil {
+		return nil, fwk.AsStatus(err)
+	}
+	freePower, unheldPower := pl.racksLeft(power, parent.Nodes)
 	var out []*fwk.Placement
 	why := reasonQuota
 	if withinQuota {
 		why = reasonOther
-		opts := planner.Options{SingleRack: required}
+		opts := planner.Options{SingleRack: required, Power: unheldPower}
 		if !required {
 			opts.Limit = pl.args.MaxPlacements
 		}
@@ -121,8 +127,9 @@ func (pl *Plugin) GeneratePlacements(_ context.Context, _ fwk.PodGroupCycleState
 			out = append(out, p)
 		}
 		if len(out) == 0 {
-			why = gangReason(inventory, gang, required)
-			pl.maybeReserve(key, pl.teamLabel(group.Namespace), group.CreationTimestamp.Time, priority(pods[0]), inventory, suspects, gang, required)
+			opts.Power = freePower
+			why = gangReason(inventory, gang, opts)
+			pl.maybeReserve(key, pl.teamLabel(group.Namespace), group.CreationTimestamp.Time, priority(pods[0]), inventory, suspects, gang, opts)
 		}
 	} else {
 		pl.reservation.release(key, outcomeQuota)
@@ -210,7 +217,7 @@ func (pl *Plugin) gangWithinQuota(namespace string, gang planner.Gang) (bool, er
 	return used <= *team.GPULimit, nil
 }
 
-func (pl *Plugin) maybeReserve(key, team string, created time.Time, prio int32, inventory []planner.Node, suspects sets.Set[string], gang planner.Gang, required bool) {
+func (pl *Plugin) maybeReserve(key, team string, created time.Time, prio int32, inventory []planner.Node, suspects sets.Set[string], gang planner.Gang, opts planner.Options) {
 	if pl.args.ReserveAfter.Duration == 0 || now().Sub(created) < pl.args.ReserveAfter.Duration {
 		return
 	}
@@ -229,16 +236,16 @@ func (pl *Plugin) maybeReserve(key, team string, created time.Time, prio int32, 
 	if !pl.reservation.canReserve(key, prio) {
 		return
 	}
-	nodes := planner.Reserve(without(inventory, suspects), gang, required)
+	nodes, watts := planner.Reserve(without(inventory, suspects), gang, opts)
 	if nodes == nil && suspects.Len() > 0 {
-		nodes = planner.Reserve(inventory, gang, required)
+		nodes, watts = planner.Reserve(inventory, gang, opts)
 	}
 	if nodes != nil {
 		var until time.Time
 		if pl.args.Backfill {
 			until = pl.freeAt(key, sets.New(nodes...))
 		}
-		pl.reservation.reserve(key, team, prio, nodes, until)
+		pl.reservation.reserve(key, team, prio, nodes, watts, until)
 	}
 }
 

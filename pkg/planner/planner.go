@@ -4,6 +4,7 @@ package planner
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -13,6 +14,10 @@ type Node struct {
 	Rack     string
 	Free     int64
 	Capacity int64
+	// Feed identifica de qué presupuesto de energía cuelga el nodo; vacío, de
+	// ninguno. Watts son los que ocupan sus pods.
+	Feed  string
+	Watts int64
 }
 
 type Gang struct {
@@ -20,12 +25,14 @@ type Gang struct {
 	Requests []int64
 	// Min es cuántos de esos pods deben caber para que el gang arranque.
 	Min int
+	// WattsPerGPU es lo que consume cada GPU del gang.
+	WattsPerGPU int64
 }
 
 // gpuOnly quita los pods sin GPU (por ejemplo, un lanzador), que cuentan para
 // Min pero no ocupan hueco.
 func (g Gang) gpuOnly() Gang {
-	out := Gang{Min: g.Min}
+	out := Gang{Min: g.Min, WattsPerGPU: g.WattsPerGPU}
 	for _, r := range g.Requests {
 		if r > 0 {
 			out.Requests = append(out.Requests, r)
@@ -41,6 +48,27 @@ type Options struct {
 	SingleRack bool
 	// Limit acota los candidatos de un solo rack; 0 significa sin límite.
 	Limit int
+	// Power son los vatios disponibles en cada Feed. Uno que no aparece no
+	// tiene límite.
+	Power map[string]int64
+}
+
+// job es lo que hay que colocar: las peticiones y las GPUs que admite la
+// energía de cada Feed.
+type job struct {
+	reqs []int64
+	gpus map[string]int64
+}
+
+func newJob(reqs []int64, wattsPerGPU int64, power map[string]int64) job {
+	j := job{reqs: reqs}
+	if wattsPerGPU > 0 && len(power) > 0 {
+		j.gpus = make(map[string]int64, len(power))
+		for feed, watts := range power {
+			j.gpus[feed] = max(watts, 0) / wattsPerGPU
+		}
+	}
+	return j
 }
 
 type Candidate struct {
@@ -66,14 +94,15 @@ type rack struct {
 func Candidates(nodes []Node, gang Gang, opts Options) []Candidate {
 	gang = gang.gpuOnly()
 	for _, reqs := range targets(gang) {
-		racks := group(nodes, reqs)
-		if out := singleRack(racks, reqs, opts.Limit); len(out) > 0 {
+		j := newJob(reqs, gang.WattsPerGPU, opts.Power)
+		racks := group(nodes, j)
+		if out := singleRack(racks, j, opts.Limit); len(out) > 0 {
 			return out
 		}
 		if opts.SingleRack {
 			continue
 		}
-		if c, ok := multiRack(racks, reqs); ok {
+		if c, ok := multiRack(racks, j); ok {
 			return []Candidate{c}
 		}
 	}
@@ -82,28 +111,42 @@ func Candidates(nodes []Node, gang Gang, opts Options) []Candidate {
 
 // Reserve elige qué nodos vaciar para un gang que hoy no cabe: los que obligan
 // a esperar la liberación de menos GPUs. Devuelve nil si no cabría ni vacío.
-func Reserve(nodes []Node, gang Gang, singleRackOnly bool) []string {
-	reqs := smallest(gang.gpuOnly())
+// Vaciar un nodo también libera sus vatios, así que puede incluir nodos que solo
+// hacen falta por la energía. watts es lo que usará el gang de cada Feed.
+func Reserve(nodes []Node, gang Gang, opts Options) (reserved []string, watts map[string]int64) {
+	gang = gang.gpuOnly()
+	reqs := smallest(gang)
 	if len(reqs) == 0 {
-		return nil
+		return nil, nil
 	}
 	var best []Node
 	bestBusy := int64(-1)
-	for _, r := range group(nodes, reqs) {
-		picked, busy := drain(r.nodes, reqs)
+	for _, r := range group(nodes, newJob(reqs, 0, nil)) {
+		picked, busy := drain(r.nodes, reqs, gang.WattsPerGPU, opts.Power)
 		if picked != nil && (bestBusy < 0 || busy < bestBusy) {
 			best, bestBusy = picked, busy
 		}
 	}
-	if best == nil && !singleRackOnly {
-		best, _ = drain(nodes, reqs)
+	if best == nil && !opts.SingleRack {
+		best, _ = drain(nodes, reqs, gang.WattsPerGPU, opts.Power)
 	}
-	return names(best)
+	if best == nil {
+		return nil, nil
+	}
+	used, _ := place(emptied(best), newJob(reqs, gang.WattsPerGPU, afterDraining(best, opts.Power)))
+	watts = map[string]int64{}
+	for feed, gpus := range used {
+		watts[feed] = gpus * gang.WattsPerGPU
+	}
+	return names(best), watts
 }
 
 // drain toma nodos, los menos ocupados primero, hasta que el gang cabría con
 // ellos vacíos, y después descarta los que sobran.
-func drain(nodes []Node, reqs []int64) ([]Node, int64) {
+func drain(nodes []Node, reqs []int64, wattsPerGPU int64, power map[string]int64) ([]Node, int64) {
+	enough := func(picked []Node) bool {
+		return fits(emptied(picked), newJob(reqs, wattsPerGPU, afterDraining(picked, power)))
+	}
 	order := slices.Clone(nodes)
 	slices.SortFunc(order, func(a, b Node) int {
 		return cmp.Or(
@@ -119,12 +162,12 @@ func drain(nodes []Node, reqs []int64) ([]Node, int64) {
 			continue
 		}
 		picked = append(picked, n)
-		if !fits(emptied(picked), reqs) {
+		if !enough(picked) {
 			continue
 		}
 		for i := len(picked) - 1; i >= 0; i-- {
 			without := slices.Delete(slices.Clone(picked), i, i+1)
-			if fits(emptied(without), reqs) {
+			if enough(without) {
 				picked = without
 			}
 		}
@@ -137,6 +180,17 @@ func drain(nodes []Node, reqs []int64) ([]Node, int64) {
 	return nil, 0
 }
 
+// afterDraining es la energía disponible cuando los nodos estén vacíos.
+func afterDraining(nodes []Node, power map[string]int64) map[string]int64 {
+	out := maps.Clone(power)
+	for _, n := range nodes {
+		if _, limited := out[n.Feed]; limited {
+			out[n.Feed] += n.Watts
+		}
+	}
+	return out
+}
+
 func emptied(nodes []Node) []Node {
 	out := slices.Clone(nodes)
 	for i := range out {
@@ -145,10 +199,10 @@ func emptied(nodes []Node) []Node {
 	return out
 }
 
-func singleRack(racks []rack, reqs []int64, limit int) []Candidate {
+func singleRack(racks []rack, j job, limit int) []Candidate {
 	var fit []rack
 	for _, r := range racks {
-		if fits(r.nodes, reqs) {
+		if fits(r.nodes, j) {
 			fit = append(fit, r)
 		}
 	}
@@ -167,7 +221,7 @@ func singleRack(racks []rack, reqs []int64, limit int) []Candidate {
 
 // multiRack añade los racks con más huecos hasta que cabe el gang. El último
 // se cambia por el más ajustado que también sirva, para no romper uno grande.
-func multiRack(racks []rack, reqs []int64) (Candidate, bool) {
+func multiRack(racks []rack, j job) (Candidate, bool) {
 	order := slices.Clone(racks)
 	slices.SortFunc(order, func(a, b rack) int {
 		return cmp.Or(cmp.Compare(b.slots, a.slots), cmp.Compare(a.name, b.name))
@@ -177,14 +231,14 @@ func multiRack(racks []rack, reqs []int64) (Candidate, bool) {
 		if r.slots == 0 {
 			break
 		}
-		if !fits(append(slices.Clone(pool), r.nodes...), reqs) {
+		if !fits(append(slices.Clone(pool), r.nodes...), j) {
 			pool = append(pool, r.nodes...)
 			continue
 		}
 		last := i
-		for j := i + 1; j < len(order) && order[j].slots > 0; j++ {
-			if fits(append(slices.Clone(pool), order[j].nodes...), reqs) {
-				last = j
+		for k := i + 1; k < len(order) && order[k].slots > 0; k++ {
+			if fits(append(slices.Clone(pool), order[k].nodes...), j) {
+				last = k
 			}
 		}
 		return candidate(append(slices.Clone(order[:i]), order[last])), true
@@ -203,7 +257,7 @@ func candidate(racks []rack) Candidate {
 	return c
 }
 
-func group(nodes []Node, reqs []int64) []rack {
+func group(nodes []Node, j job) []rack {
 	byName := map[string]*rack{}
 	for _, n := range nodes {
 		r := byName[n.Rack]
@@ -213,10 +267,17 @@ func group(nodes []Node, reqs []int64) []rack {
 		}
 		r.nodes = append(r.nodes, n)
 		r.free += max(n.Free, 0)
-		r.slots += slots(n, reqs)
+		r.slots += slots(n, j.reqs)
 	}
 	out := make([]rack, 0, len(byName))
 	for _, r := range byName {
+		// La energía puede admitir menos pods que los huecos del rack. Solo
+		// cuenta si todo el rack cuelga del mismo presupuesto.
+		feed := r.nodes[0].Feed
+		same := !slices.ContainsFunc(r.nodes, func(n Node) bool { return n.Feed != feed })
+		if gpus, limited := j.gpus[feed]; limited && same && len(j.reqs) > 0 {
+			r.slots = min(r.slots, int(gpus/slices.Min(j.reqs)))
+		}
 		out = append(out, *r)
 	}
 	slices.SortFunc(out, func(a, b rack) int { return cmp.Compare(a.name, b.name) })
@@ -231,26 +292,43 @@ func slots(n Node, reqs []int64) int {
 	return int(n.Free / slices.Min(reqs))
 }
 
-func fits(nodes []Node, reqs []int64) bool {
+func fits(nodes []Node, j job) bool {
+	_, ok := place(nodes, j)
+	return ok
+}
+
+// place reparte las peticiones y devuelve las GPUs usadas de cada Feed con
+// límite.
+func place(nodes []Node, j job) (map[string]int64, bool) {
+	used := make(map[string]int64, len(j.gpus))
 	free := make([]int64, len(nodes))
 	for i, n := range nodes {
 		free[i] = n.Free
 	}
-	order := slices.Clone(reqs)
+	order := slices.Clone(j.reqs)
 	slices.SortFunc(order, func(a, b int64) int { return cmp.Compare(b, a) })
 	for _, req := range order {
 		best := -1
 		for i, f := range free {
-			if f >= req && (best < 0 || f < free[best]) {
-				best = i
+			if f < req || best >= 0 && f >= free[best] {
+				continue
 			}
+			if limit, limited := j.gpus[nodes[i].Feed]; limited && used[nodes[i].Feed]+req > limit {
+				continue
+			}
+			best = i
 		}
 		if best < 0 {
-			return false
+			return nil, false
 		}
 		free[best] -= req
+		if feed := nodes[best].Feed; j.gpus != nil {
+			if _, limited := j.gpus[feed]; limited {
+				used[feed] += req
+			}
+		}
 	}
-	return true
+	return used, true
 }
 
 func targets(g Gang) [][]int64 {

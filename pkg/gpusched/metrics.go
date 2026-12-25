@@ -8,6 +8,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/component-base/metrics"
 	"k8s.io/component-base/metrics/legacyregistry"
+	fwk "k8s.io/kube-scheduler/framework"
 
 	"gpu-scheduler/pkg/planner"
 )
@@ -58,6 +59,7 @@ const (
 	reasonQuota       reason = "quota"
 	reasonGPUs        reason = "gpus"
 	reasonRack        reason = "rack"
+	reasonPower       reason = "power"
 	reasonReservation reason = "reservation"
 	// reasonOther es que por GPUs cabía: CPU, afinidad u otro filtro.
 	reasonOther reason = "other"
@@ -158,14 +160,16 @@ func (pl *Plugin) teamLabel(namespace string) string {
 }
 
 // gangReason explica por qué un gang no tiene candidatos.
-func gangReason(all []planner.Node, gang planner.Gang, singleRack bool) reason {
-	fits := func(single bool) bool {
-		return len(planner.Candidates(all, gang, planner.Options{SingleRack: single, Limit: 1})) > 0
+func gangReason(all []planner.Node, gang planner.Gang, opts planner.Options) reason {
+	fits := func(singleRack bool, power map[string]int64) bool {
+		return len(planner.Candidates(all, gang, planner.Options{SingleRack: singleRack, Limit: 1, Power: power})) > 0
 	}
 	switch {
-	case fits(singleRack):
+	case fits(opts.SingleRack, opts.Power):
 		return reasonReservation
-	case singleRack && fits(false):
+	case opts.Power != nil && fits(opts.SingleRack, nil):
+		return reasonPower
+	case opts.SingleRack && fits(false, opts.Power):
 		return reasonRack
 	}
 	return reasonGPUs
@@ -173,23 +177,30 @@ func gangReason(all []planner.Node, gang planner.Gang, singleRack bool) reason {
 
 // trackPod anota el intento de un pod suelto; los gangs los anota
 // GeneratePlacements.
-func (pl *Plugin) trackPod(pod *v1.Pod, request int64, withinQuota bool) error {
+func (pl *Plugin) trackPod(pod *v1.Pod, s *filterState) error {
 	why := reasonQuota
-	if withinQuota {
+	if limit := s.team.GPULimit; limit == nil || s.used+s.request <= *limit {
 		nodes, err := pl.handle.SnapshotSharedLister().NodeInfos().List()
 		if err != nil {
 			return err
 		}
 		why = reasonGPUs
 		for _, n := range nodes {
-			if free, _ := pl.gpus(n); free < request {
+			if free, _ := pl.gpus(n); free < s.request {
 				continue
 			}
-			if !pl.reservation.holds(pod, n.Node().Name) {
-				why = reasonOther
-				break
+			if pl.reservation.holds(pod, n.Node().Name) {
+				why = reasonReservation
+				continue
 			}
-			why = reasonReservation
+			if s := pl.powerStatus(s, pod, n.Node()); s != nil {
+				if why = reasonReservation; s.Code() == fwk.Unschedulable {
+					why = reasonPower
+				}
+				continue
+			}
+			why = reasonOther
+			break
 		}
 	}
 	pl.jobs.attempt(podKey(pod), trackedJob{team: pl.teamLabel(pod.Namespace), created: pod.CreationTimestamp.Time}, why, func() bool {

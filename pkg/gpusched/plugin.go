@@ -129,7 +129,8 @@ func (pl *Plugin) EventsToRegister(context.Context) ([]fwk.ClusterEventWithHint,
 		Event: fwk.ClusterEvent{Resource: fwk.AssignedPod, ActionType: fwk.Delete},
 		QueueingHintFn: func(_ klog.Logger, pod *v1.Pod, old, _ any) (fwk.QueueingHint, error) {
 			gone, ok := deleted[*v1.Pod](old)
-			if !ok || pl.team(gone.Namespace).Name == pl.team(pod.Namespace).Name {
+			// La energía de un rack la comparten todos los equipos.
+			if !ok || pl.args.Power.enabled() || pl.team(gone.Namespace).Name == pl.team(pod.Namespace).Name {
 				return fwk.Queue, nil
 			}
 			return fwk.QueueSkip, nil
