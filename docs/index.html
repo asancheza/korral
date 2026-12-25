@@ -81,7 +81,7 @@
         <thead><tr><th scope="col">Metric</th><th scope="col">Kubernetes, packed</th><th scope="col">Kubernetes, one rack required</th><th scope="col">Korral</th><th scope="col">Korral + reservations</th></tr></thead>
         <tbody><tr><th scope="row">Useful utilization</th><td>88.5%</td><td>81.7%</td><td class="ours">88.4%</td><td class="ours">80.0%</td></tr><tr><th scope="row">Gangs in a single rack*</th><td>6%</td><td>100%</td><td class="ours">55%</td><td class="ours">61%</td></tr><tr><th scope="row">Mean wait</th><td>8.1 s</td><td>12.7 s</td><td class="ours">7.8 s</td><td class="ours">12.1 s</td></tr><tr><th scope="row">Max wait</th><td>156 s</td><td>202 s</td><td class="ours">148 s</td><td class="ours">120 s</td></tr><tr><th scope="row">Mean wait, 64+ GPU jobs</th><td>49.0 s</td><td>90.9 s</td><td class="ours">46.7 s</td><td class="ours">59.2 s</td></tr><tr><th scope="row">Makespan</th><td>228 s</td><td>248 s</td><td class="ours">218 s</td><td class="ours">252 s</td></tr></tbody>
       </table></div>
-      <p class="fine">* Of multi-pod jobs small enough to fit in one rack. Reservations start after 20 s in this test and cost 8 points of utilization, so start with them off. Ranges per seed, a lighter load, and raw data are in the <a href="https://github.com/asancheza/korral#resultados">README (Spanish)</a>. A comparison with Kueue and Volcano is in progress.</p>
+      <p class="fine">* Of multi-pod jobs small enough to fit in one rack. Reservations start after 20 s in this test and cost 8 points of utilization, so start with them off. Ranges per seed, a lighter load, and raw data are in the <a href="https://github.com/asancheza/korral#results">README</a>. A comparison with Kueue and Volcano is in progress.</p>
     </section>
     <section id="start" class="product-section" aria-labelledby="start-title">
       <div class="install">
@@ -101,7 +101,7 @@ go build -o bin/gpu-scheduler ./cmd/gpu-scheduler</code></pre>
           <p class="notice"><strong>Off by default in Kubernetes.</strong> Korral needs the <code>GenericWorkload</code> (beta) and <code>TopologyAwareWorkloadScheduling</code> (alpha) feature gates.</p>
           <details>
             <summary>Run it against a simulated cluster</summary>
-            <p>With Docker and KWOK v0.8.0, <code>hack/cluster.sh up</code> starts a Kubernetes 1.37.4 API server with simulated nodes. The <a href="https://github.com/asancheza/korral#uso">README</a> covers the end-to-end tests and the benchmark, and <a href="https://github.com/asancheza/korral/blob/main/config/plugin.yaml">plugin.yaml</a> shows teams, weights, limits, and reservations.</p>
+            <p>With Docker and KWOK v0.8.0, <code>hack/cluster.sh up</code> starts a Kubernetes 1.37.4 API server with simulated nodes. The <a href="https://github.com/asancheza/korral#usage">README</a> covers the end-to-end tests and the benchmark, and <a href="https://github.com/asancheza/korral/blob/main/config/plugin.yaml">plugin.yaml</a> shows teams, weights, limits, and reservations.</p>
           </details>
         </div>
       </div>
@@ -121,7 +121,7 @@ go build -o bin/gpu-scheduler ./cmd/gpu-scheduler</code></pre>
     <div class="site-footer">
       <a class="brand" href="index.html"><img src="mark.svg" width="25" height="25" alt="">Korral</a>
       <div><strong>Product</strong><a href="#features">Features</a><a href="#results">Benchmark</a><a href="#limits">Limits</a></div>
-      <div><strong>Resources</strong><a href="https://github.com/asancheza/korral#readme">Documentation (Spanish)</a><a href="https://github.com/asancheza/korral">Source</a><a href="https://github.com/asancheza/korral/issues">Issues</a></div>
+      <div><strong>Resources</strong><a href="https://github.com/asancheza/korral#readme">Documentation</a><a href="https://github.com/asancheza/korral">Source</a><a href="https://github.com/asancheza/korral/issues">Issues</a></div>
       <p>GPU scheduling for Kubernetes.<br>Built on the official scheduler framework.</p>
     </div>
   </footer>
