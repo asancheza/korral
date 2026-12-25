@@ -37,6 +37,7 @@ profiles:
           maxPlacements: 3
           reserveAfter: 5m
           reservationTTL: 30m
+          backfill: true
           teams:
             - {name: research, namespaces: [research], weight: 2, gpuLimit: 256}
             - {name: product, namespaces: [product], weight: 1}

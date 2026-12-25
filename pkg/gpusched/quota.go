@@ -58,6 +58,7 @@ func (pl *Plugin) PreFilter(_ context.Context, state fwk.CycleState, pod *v1.Pod
 	if s.request == 0 {
 		return nil, fwk.NewStatus(fwk.Skip)
 	}
+	pl.refreshBackfill()
 	if limit := s.team.GPULimit; limit != nil {
 		if s.request > *limit {
 			return nil, fwk.NewStatus(fwk.UnschedulableAndUnresolvable,

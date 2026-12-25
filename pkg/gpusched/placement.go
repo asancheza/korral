@@ -8,6 +8,7 @@ import (
 	"time"
 
 	v1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/util/sets"
 	corev1helpers "k8s.io/component-helpers/scheduling/corev1"
 	"k8s.io/component-helpers/scheduling/corev1/nodeaffinity"
 	fwk "k8s.io/kube-scheduler/framework"
@@ -47,6 +48,8 @@ func (pl *Plugin) GeneratePlacements(_ context.Context, _ fwk.PodGroupCycleState
 		return nil, fwk.AsStatus(err)
 	}
 
+	pl.refreshBackfill()
+	longest := longestPod(pods)
 	byName := make(map[string]fwk.NodeInfo, len(parent.Nodes))
 	byRack := map[string][]fwk.NodeInfo{}
 	var inventory, unreserved []planner.Node
@@ -70,7 +73,7 @@ func (pl *Plugin) GeneratePlacements(_ context.Context, _ fwk.PodGroupCycleState
 			Free: capacity - n.GetRequested().GetScalarResources()[pl.resource],
 		}
 		inventory = append(inventory, p)
-		if _, blocked := pl.reservation.blocks(pods[0], node.Name); !blocked {
+		if _, blocked := pl.reservation.blocks(longest, node.Name); !blocked {
 			unreserved = append(unreserved, p)
 		}
 	}
@@ -203,7 +206,11 @@ func (pl *Plugin) maybeReserve(key string, created time.Time, prio int32, invent
 		return
 	}
 	if nodes := planner.Reserve(inventory, gang, required); nodes != nil {
-		pl.reservation.reserve(key, prio, nodes)
+		var until time.Time
+		if pl.args.Backfill {
+			until = pl.freeAt(key, sets.New(nodes...))
+		}
+		pl.reservation.reserve(key, prio, nodes, until)
 	}
 }
 

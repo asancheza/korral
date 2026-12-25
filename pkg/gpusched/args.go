@@ -25,6 +25,9 @@ type Args struct {
 	ReserveAfter metav1.Duration `json:"reserveAfter"`
 	// ReservationTTL limita cuánto se retienen nodos para un gang.
 	ReservationTTL metav1.Duration `json:"reservationTTL"`
+	// Backfill deja usar los nodos reservados a los pods cuyo
+	// activeDeadlineSeconds acaba antes de que el gang pueda arrancar.
+	Backfill bool `json:"backfill"`
 	// Teams define cuotas y pesos. Un namespace sin equipo forma el suyo
 	// propio, con peso 1 y sin límite.
 	Teams []Team `json:"teams"`
@@ -46,6 +49,7 @@ func parseArgs(obj runtime.Object) (*Args, error) {
 		MaxPlacements:  3,
 		ReserveAfter:   metav1.Duration{Duration: 5 * time.Minute},
 		ReservationTTL: metav1.Duration{Duration: 30 * time.Minute},
+		Backfill:       true,
 	}
 	if obj != nil {
 		unknown, ok := obj.(*runtime.Unknown)

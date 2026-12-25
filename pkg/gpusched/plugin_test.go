@@ -11,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/klog/v2"
 	fwk "k8s.io/kube-scheduler/framework"
 )
@@ -105,7 +106,7 @@ func TestReservas(t *testing.T) {
 			woken = append(woken, p.Name)
 		}
 	})
-	r.reserve("gang/ns/g", 5, []string{"n1"})
+	r.reserve("gang/ns/g", 5, []string{"n1"}, time.Time{})
 
 	if _, blocked := r.blocks(testPod("igual", 5), "n1"); !blocked {
 		t.Error("un pod de igual prioridad debe respetar la reserva")
@@ -145,5 +146,54 @@ func TestNormalizePlacementScore(t *testing.T) {
 	best, mid, worst := scores[2].Score, scores[1].Score, scores[0].Score
 	if best != fwk.MaxScore || mid >= best || worst >= mid || worst < 0 || scores[3].Score != mid {
 		t.Errorf("notas %v", scores)
+	}
+}
+
+func deadline(pod *v1.Pod, seconds, grace int64) *v1.Pod {
+	pod.Spec.ActiveDeadlineSeconds, pod.Spec.TerminationGracePeriodSeconds = &seconds, &grace
+	return pod
+}
+
+func TestBackfill(t *testing.T) {
+	clock := time.Now()
+	now = func() time.Time { return clock }
+	defer func() { now = time.Now }()
+
+	r := newReservations(time.Hour, klog.Background(), func(map[string]*v1.Pod) {})
+	r.reserve("gang/ns/g", 5, []string{"n1"}, clock.Add(60*time.Second))
+	enters := func(p *v1.Pod) bool { _, blocked := r.blocks(p, "n1"); return !blocked }
+
+	if !enters(deadline(testPod("justo", 5), 50, 10)) {
+		t.Error("un trabajo que acaba a tiempo debe entrar")
+	}
+	if enters(deadline(testPod("gracia", 5), 60, 10)) {
+		t.Error("el margen de terminación también retrasa al gang")
+	}
+	if enters(testPod("sin-duración", 5)) {
+		t.Error("sin duración declarada no hay backfill")
+	}
+
+	// Un trabajo que se alarga no aplaza la reserva; uno que acaba antes la adelanta.
+	r.refresh(func(string, sets.Set[string]) time.Time { return clock.Add(90 * time.Second) })
+	if enters(deadline(testPod("tras-alargarse", 5), 70, 0)) {
+		t.Error("la hora prevista no puede retrasarse")
+	}
+	r.refresh(func(string, sets.Set[string]) time.Time { return clock.Add(30 * time.Second) })
+	if enters(deadline(testPod("tras-adelantarse", 5), 40, 0)) || !enters(deadline(testPod("corto", 5), 20, 0)) {
+		t.Error("al adelantarse la hora solo entran los que acaban antes de la nueva")
+	}
+	clock = clock.Add(31 * time.Second)
+	if enters(deadline(testPod("tarde", 5), 1, 0)) {
+		t.Error("pasada la hora prevista no hay backfill")
+	}
+}
+
+func TestLongestPod(t *testing.T) {
+	short, long, none := deadline(testPod("corto", 0), 10, 0), deadline(testPod("largo", 0), 20, 0), testPod("sin", 0)
+	if got := longestPod([]*v1.Pod{short, long}); got != long {
+		t.Errorf("elegido %s", got.Name)
+	}
+	if got := longestPod([]*v1.Pod{short, none, long}); got != none {
+		t.Errorf("elegido %s: basta un pod sin duración para no hacer backfill", got.Name)
 	}
 }

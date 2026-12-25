@@ -5,6 +5,7 @@ package harness
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -210,6 +211,8 @@ type Job struct {
 	Single bool
 	// SameRack exige un solo rack.
 	SameRack bool
+	// MaxDuration es la duración declarada; cero significa ninguna.
+	MaxDuration time.Duration
 }
 
 func (c *Cluster) CreateJob(ctx context.Context, j Job) error {
@@ -260,6 +263,10 @@ func (c *Cluster) CreateJob(ctx context.Context, j Job) error {
 					Resources: v1.ResourceRequirements{Requests: requests, Limits: requests},
 				}},
 			},
+		}
+		if j.MaxDuration > 0 {
+			seconds := int64(math.Ceil(j.MaxDuration.Seconds()))
+			pod.Spec.ActiveDeadlineSeconds, pod.Spec.TerminationGracePeriodSeconds = &seconds, new(int64)
 		}
 		switch {
 		case c.System == Kueue:

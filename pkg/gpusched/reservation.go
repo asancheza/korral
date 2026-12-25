@@ -31,6 +31,10 @@ type reservation struct {
 	priority int32
 	nodes    sets.Set[string]
 	timer    *time.Timer
+	// until es cuándo se vaciarán como tarde los nodos, según las duraciones
+	// declaradas. Hasta entonces caben trabajos que acaben antes (backfill). Cero
+	// significa que no se admite ninguno.
+	until time.Time
 	// blocked son los pods rechazados por la reserva, que hay que despertar al
 	// liberarla porque ningún evento del clúster lo haría.
 	blocked map[string]*v1.Pod
@@ -49,6 +53,9 @@ func (r *reservations) blocks(pod *v1.Pod, node string) (string, bool) {
 	if a == nil || !a.nodes.Has(node) || a.owner == entityKey(pod) || priority(pod) > a.priority {
 		return "", false
 	}
+	if d, ok := maxDuration(pod); ok && !now().Add(d).After(a.until) {
+		return "", false
+	}
 	a.blocked[pod.Namespace+"/"+pod.Name] = pod
 	return a.owner, true
 }
@@ -63,17 +70,31 @@ func (r *reservations) canReserve(owner string, priority int32) bool {
 	return r.active == nil || (r.active.owner != owner && priority > r.active.priority)
 }
 
-func (r *reservations) reserve(owner string, priority int32, nodes []string) {
+// refresh adelanta until cuando los trabajos que ocupan los nodos acaban antes
+// de lo declarado. Nunca lo retrasa: ni un trabajo de backfill ni uno que pasa
+// de su duración pueden aplazar el arranque del dueño más allá de lo previsto.
+func (r *reservations) refresh(freeAt func(owner string, nodes sets.Set[string]) time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if a := r.active; a != nil && !a.until.IsZero() {
+		if t := freeAt(a.owner, a.nodes); t.Before(a.until) {
+			a.until = t
+		}
+	}
+}
+
+func (r *reservations) reserve(owner string, priority int32, nodes []string, until time.Time) {
 	r.mu.Lock()
 	blocked := r.clear("sustituida por otra de mayor prioridad")
 	r.active = &reservation{
 		owner:    owner,
 		priority: priority,
 		nodes:    sets.New(nodes...),
+		until:    until,
 		timer:    time.AfterFunc(r.ttl, func() { r.expire(owner) }),
 		blocked:  map[string]*v1.Pod{},
 	}
-	r.logger.Info("Reserva creada", "gang", owner, "nodos", nodes, "ttl", r.ttl)
+	r.logger.Info("Reserva creada", "gang", owner, "nodos", nodes, "ttl", r.ttl, "backfillHasta", until)
 	r.mu.Unlock()
 	r.wake(blocked)
 }

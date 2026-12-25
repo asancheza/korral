@@ -169,6 +169,11 @@ func execute(ctx context.Context, c *harness.Cluster, v variant, jobs []job, dir
 		if v.rackConstraint && j.Pods > 1 && j.gpus() <= rackGPUs {
 			j.SameRack = true
 		}
+		if v.declare > 0 {
+			// Un segundo de margen: el trabajo dura desde que todos sus pods están
+			// colocados y el plazo, desde que arranca cada uno.
+			j.MaxDuration = time.Duration(v.declare*float64(j.Duration)) + time.Second
+		}
 		mu.Lock()
 		byName[j.Name] = &tracked{job: j, arrived: time.Now(), nodes: map[string]string{}}
 		mu.Unlock()

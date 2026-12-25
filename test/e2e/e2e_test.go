@@ -324,6 +324,40 @@ func TestReservaEvitaInanicion(t *testing.T) {
 	})
 }
 
+// Un trabajo corto aprovecha el hueco de una reserva; uno largo, o sin duración
+// declarada, no. El gang arranca en cuanto acaba el que ya ocupaba el nodo.
+func TestBackfill(t *testing.T) {
+	e := start(t, 1, 2, map[string]any{"reserveAfter": "2s", "reservationTTL": "60s"})
+	one := func(name string, gpus int64, max time.Duration) harness.Job {
+		j := in(gang(name, 1, gpus), "product")
+		j.MaxDuration = max
+		return j
+	}
+	e.create(one("largo", 8, 20*time.Second))
+	e.placed("product", "largo", 1)
+	begin := time.Now()
+	e.create(one("evento", 1, 0))
+	e.placed("product", "evento", 1)
+	e.create(gang("grande", 2, 8))
+	time.Sleep(3 * time.Second)
+	// Al acabar un trabajo el gang se reintenta, sigue sin caber y reserva.
+	e.must(e.DeleteJob(e.ctx, "product", "evento"))
+	e.eventually("reserva creada", func() bool {
+		log, _ := os.ReadFile(e.dir + "/scheduler.log")
+		return strings.Contains(string(log), "Reserva creada")
+	})
+
+	e.create(one("sin-plazo", 4, 0), one("pasado", 4, time.Minute), one("corto", 4, 5*time.Second))
+	e.placed("product", "corto", 1)
+	e.never("entra un trabajo que retrasaría al gang", 3*time.Second, func() bool {
+		return len(e.nodes("product", "sin-plazo"))+len(e.nodes("product", "pasado")) > 0
+	})
+	e.must(e.DeleteJob(e.ctx, "product", "corto"))
+	time.Sleep(time.Until(begin.Add(18 * time.Second)))
+	e.must(e.DeleteJob(e.ctx, "product", "largo"))
+	e.placed("research", "grande", 2)
+}
+
 // kill -9 repetido con trabajos en vuelo: al final todos los gangs están
 // completos, ningún nodo pasa de su capacidad y la cuota se respeta.
 func TestCaidaDelScheduler(t *testing.T) {

@@ -30,6 +30,9 @@ type variant struct {
 	// rackConstraint exige un rack a los gangs que caben en uno: es la única
 	// forma de pedir topología al scheduler in-tree.
 	rackConstraint bool
+	// declare multiplica la duración real para obtener la declarada; cero no
+	// declara ninguna. Los usuarios suelen pedir de más.
+	declare float64
 }
 
 var equalTeams = []any{
@@ -45,6 +48,10 @@ var variants = []variant{
 	{name: "plugin-noreserve", config: "config/plugin.yaml", gates: harness.Gates,
 		args: map[string]any{"teams": equalTeams, "reserveAfter": "0s"}},
 	{name: "plugin", config: "config/plugin.yaml", gates: harness.Gates,
+		args: map[string]any{"teams": equalTeams, "reserveAfter": "20s", "reservationTTL": "60s"}},
+	{name: "plugin-backfill", config: "config/plugin.yaml", gates: harness.Gates, declare: 1,
+		args: map[string]any{"teams": equalTeams, "reserveAfter": "20s", "reservationTTL": "60s"}},
+	{name: "plugin-backfill-3x", config: "config/plugin.yaml", gates: harness.Gates, declare: 3,
 		args: map[string]any{"teams": equalTeams, "reserveAfter": "20s", "reservationTTL": "60s"}},
 	{name: "kueue", system: harness.Kueue},
 	{name: "kueue-rack", system: harness.Kueue, rackConstraint: true},
