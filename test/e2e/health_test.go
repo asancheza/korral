@@ -72,16 +72,22 @@ func TestPrioridadPorAveria(t *testing.T) {
 		e := start(t, 1, 1, map[string]any{"health": map[string]any{"recoveredPriority": enabled}})
 		e.create(gang("ocupa", 1, 8))
 		e.placed("research", "ocupa", 1)
-		e.create(in(gang("antes", 1, 8), "product"))
-		time.Sleep(time.Second)
+		// Los gangs rechazados solo reintentan por backoff. El hueco se abre recién
+		// rechazado el recreado: sin prioridad, a los otros les toca antes.
+		waiting := []string{"recreado"}
+		for _, name := range []string{"antes-0", "antes-1", "antes-2", "antes-3"} {
+			waiting = append(waiting, name)
+			e.create(in(gang(name, 1, 8), "product"))
+			time.Sleep(500 * time.Millisecond)
+		}
 		j := in(gang("recreado", 1, 8), "product")
 		j.Annotations = map[string]string{recovered: time.Now().UTC().Format(time.RFC3339)}
 		e.create(j)
-		time.Sleep(3 * time.Second)
+		time.Sleep(300 * time.Millisecond)
 		e.must(e.DeleteJob(e.ctx, "research", "ocupa"))
 		who := ""
 		e.eventually("entra uno", func() bool {
-			for _, name := range []string{"antes", "recreado"} {
+			for _, name := range waiting {
 				if len(e.nodes("product", name)) == 1 {
 					who = name
 				}
@@ -91,13 +97,17 @@ func TestPrioridadPorAveria(t *testing.T) {
 		return who
 	}
 	t.Run("desactivada", func(t *testing.T) {
-		if who := first(t, false); who != "antes" {
-			t.Errorf("entró %s", who)
+		for range 3 {
+			if who := first(t, false); who == "recreado" {
+				t.Errorf("entró %s", who)
+			}
 		}
 	})
 	t.Run("activada", func(t *testing.T) {
-		if who := first(t, true); who != "recreado" {
-			t.Errorf("entró %s", who)
+		for range 3 {
+			if who := first(t, true); who != "recreado" {
+				t.Errorf("entró %s", who)
+			}
 		}
 	})
 }

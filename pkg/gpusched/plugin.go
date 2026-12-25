@@ -16,6 +16,7 @@ import (
 	corev1helpers "k8s.io/component-helpers/scheduling/corev1"
 	"k8s.io/klog/v2"
 	fwk "k8s.io/kube-scheduler/framework"
+	podutil "k8s.io/kubernetes/pkg/api/v1/pod"
 	"k8s.io/kubernetes/pkg/features"
 )
 
@@ -61,8 +62,11 @@ func New(ctx context.Context, obj runtime.Object, h fwk.Handle) (fwk.Plugin, err
 	registerMetrics()
 	informers := h.SharedInformerFactory()
 	if _, err := informers.Core().V1().Pods().Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
-		UpdateFunc: func(_, obj any) {
+		UpdateFunc: func(old, obj any) {
 			if pod := obj.(*v1.Pod); pod.Spec.NodeName != "" {
+				if podutil.IsPodTerminal(pod) && !podutil.IsPodTerminal(old.(*v1.Pod)) {
+					pl.wakeRecovered()
+				}
 				// El evento puede llegar antes que PostBind.
 				pl.queue.admitted(podKey(pod))
 				pl.queue.forget(podKey(pod))
@@ -72,6 +76,9 @@ func New(ctx context.Context, obj runtime.Object, h fwk.Handle) (fwk.Plugin, err
 			if pod, ok := deleted[*v1.Pod](obj); ok {
 				pl.queue.forget(podKey(pod))
 				pl.jobs.forget(podKey(pod))
+				if pod.Spec.NodeName != "" {
+					pl.wakeRecovered()
+				}
 			}
 		},
 	}); err != nil {

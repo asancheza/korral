@@ -61,6 +61,9 @@ func (pl *Plugin) PreFilter(_ context.Context, state fwk.CycleState, pod *v1.Pod
 	if s.request == 0 {
 		return nil, fwk.NewStatus(fwk.Skip)
 	}
+	if pod.Spec.SchedulingGroup == nil {
+		pl.arrive([]*v1.Pod{pod})
+	}
 	pl.refreshBackfill()
 	if limit := s.team.GPULimit; limit != nil {
 		if s.request > *limit {

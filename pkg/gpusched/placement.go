@@ -24,6 +24,7 @@ func (pl *Plugin) GeneratePlacements(_ context.Context, _ fwk.PodGroupCycleState
 	if pg.GetPodGroup() == nil || len(pods) == 0 {
 		return &fwk.GeneratePlacementsResult{Placements: []*fwk.Placement{parent}}, nil
 	}
+	pl.arrive(pods)
 	group := pg.GetPodGroup()
 	key := groupKey(group.Namespace, group.Name)
 

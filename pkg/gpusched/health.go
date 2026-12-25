@@ -84,6 +84,23 @@ func (pl *Plugin) recovered(pod *v1.Pod) bool {
 	return err == nil && recoveredAt(group.Annotations[h.RecoveredAnnotation])
 }
 
+// wakeRecovered reintenta los trabajos recuperados en cuanto se libera capacidad.
+// El orden de la cola no basta: en 1.37 los gangs rechazados solo reintentan por
+// backoff, y el hueco se lo lleva el primero al que le toca. Se repite porque
+// este aviso puede llegar antes de que el scheduler descuente el pod.
+func (pl *Plugin) wakeRecovered() {
+	if !pl.args.Health.RecoveredPriority {
+		return
+	}
+	wake := func() {
+		if pods := pl.queue.recoveredWaiting(); len(pods) > 0 {
+			pl.handle.Activate(pl.logger, pods)
+		}
+	}
+	go wake()
+	time.AfterFunc(50*time.Millisecond, wake)
+}
+
 func recoveredAt(value string) bool {
 	t, err := time.Parse(time.RFC3339, value)
 	// Un minuto de margen por si los relojes no coinciden.
