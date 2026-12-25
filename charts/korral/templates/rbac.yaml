@@ -19,6 +19,12 @@ rules:
   - apiGroups: [scheduling.k8s.io]
     resources: [podgroups/status]
     verbs: [patch, update]
+{{- if gt (int (dig "compaction" "maxMoves" 0 .Values.pluginArgs)) 0 }}
+  # Only compaction evicts; preemption deletes pods.
+  - apiGroups: [""]
+    resources: [pods/eviction]
+    verbs: [create]
+{{- end }}
 {{- range $suffix, $role := dict "" $cluster "-scheduler" "system:kube-scheduler" "-volumes" "system:volume-scheduler" }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1

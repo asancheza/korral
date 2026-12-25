@@ -19,6 +19,9 @@ pluginArgs:
   teams: []
   #  - {name: research, namespaces: [research], weight: 2, gpuLimit: 256}
   #  - {name: product, namespaces: [product], weight: 1}
+  # Restarts pods annotated korral.io/movable: "true" to free nodes for a gang.
+  # Above zero, the chart also grants permission to evict pods.
+  # compaction: {maxMoves: 4}
 
 # Only this account may set health.recoveredAnnotation on a PodGroup. The policy
 # is installed when pluginArgs.health.recoveredPriority is true.

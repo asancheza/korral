@@ -31,6 +31,14 @@ policy = next(d for d in full if d["kind"] == "ValidatingAdmissionPolicy")["spec
 reference = next(yaml.safe_load_all((root / "config/policies/recovered-annotation.yaml").read_text()))["spec"]
 assert policy == reference, "the policy differs from config/policies/recovered-annotation.yaml"
 
+def evicts(docs):
+    role = next(d for d in docs if d["kind"] == "ClusterRole" and d["metadata"]["name"] == "korral-korral")
+    return any("pods/eviction" in r["resources"] for r in role["rules"])
+
+
+assert not evicts(docs), "eviction is granted without compaction"
+assert evicts(render("--set", "pluginArgs.compaction.maxMoves=1")), "compaction cannot evict"
+
 code = "".join(p.read_text() for p in (root / "pkg").rglob("*.go"))
 defined = set(re.findall(r'"(korral_\w+)"', code))
 used = {re.sub(r"_(bucket|count|sum)$", "", m)

@@ -524,7 +524,8 @@ there is room for it elsewhere, but does not hold that room. So it is off by def
 - It uses the eviction API, so disruption budgets are respected. All the evictions
   are tried as a dry run first, and if one is refused nothing is moved.
 - The scheduler needs permission to `create` `pods/eviction`, which the default
-  `system:kube-scheduler` role does not include.
+  `system:kube-scheduler` role does not include. The Helm chart grants it when
+  `pluginArgs.compaction.maxMoves` is above zero.
 - It cannot be combined with `power` yet, and it needs a positive `reservationTTL`.
 - On the nodes to free, only GPUs are considered. If the gang does not fit there
   because of CPU or memory, the pods are moved for nothing.

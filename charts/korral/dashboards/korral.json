@@ -373,7 +373,7 @@
     {
       "id": 11,
       "type": "timeseries",
-      "title": "Reserved nodes and backfill",
+      "title": "Reserved nodes, backfill, and moved pods",
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -402,6 +402,11 @@
           "refId": "B",
           "expr": "sum(increase(korral_backfilled_pods_total[$__rate_interval]))",
           "legendFormat": "backfilled pods"
+        },
+        {
+          "refId": "C",
+          "expr": "sum(increase(korral_moved_pods_total[$__rate_interval]))",
+          "legendFormat": "moved pods"
         }
       ]
     }

@@ -16,7 +16,8 @@ for n in $(k get nodes -l '!node-role.kubernetes.io/control-plane' -o name); do
 done
 
 helm upgrade --install korral "${CHART:-charts/korral}" -n korral --create-namespace --wait --timeout 3m \
-  --set pluginArgs.health.recoveredPriority=true "$@" || fail "install"
+  --set pluginArgs.health.recoveredPriority=true \
+  --set pluginArgs.compaction.maxMoves=1,pluginArgs.compaction.after=5s "$@" || fail "install"
 
 # gang NAME PODS: each pod takes a whole node of 8 GPUs.
 gang() {
@@ -85,3 +86,39 @@ k delete job fits >/dev/null
 running toobig 3
 [ "$(leader)" != "$old" ] || fail "the lease did not move"
 echo "ok: after deleting the leader, the other replica places the waiting gang"
+
+k delete job toobig >/dev/null
+k wait --for=delete pod -l gang=toobig --timeout=60s >/dev/null
+# Two small pods on different nodes: three whole nodes are only free if one moves.
+small() {
+  k apply -f - >/dev/null <<Y
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: $1}
+spec:
+  selector: {matchLabels: {gang: $1}}
+  template:
+    metadata:
+      labels: {gang: $1}
+      annotations: {korral.io/movable: "true"}
+    spec:
+      schedulerName: korral
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: work
+          image: registry.k8s.io/pause:3.10
+          resources: {limits: {nvidia.com/gpu: 2}}
+Y
+  running "$1" 1
+}
+small one
+node=$(k get pods -l gang=one -o jsonpath='{.items[0].spec.nodeName}')
+k cordon "$node" >/dev/null
+small two
+k uncordon "$node" >/dev/null
+gang scattered 3
+running scattered 3
+running one 1
+running two 1
+[ "$(k get pods -l 'gang in (one,two)' -o jsonpath='{.items[*].spec.nodeName}' | tr ' ' '\n' | sort -u | wc -l)" -eq 1 ] || fail "the small pods are still apart"
+echo "ok: compaction moves a small pod and the gang of 3 runs"
