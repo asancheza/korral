@@ -22,7 +22,7 @@ spec:
     - name: old
       expression: "oldObject == null ? '' : oldObject.metadata.?annotations[?'gpumend.io/recovered-at'].orValue('')"
   validations:
-    - expression: "variables.new == variables.old || request.userInfo.username == 'system:serviceaccount:gpumend:gpumend'"
+    - expression: "variables.new == variables.old || request.userInfo.username == 'system:serviceaccount:gpumend-system:gpumend-operator'"
       message: only the repair controller may change gpumend.io/recovered-at
 ---
 apiVersion: admissionregistration.k8s.io/v1

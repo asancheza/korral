@@ -31,7 +31,7 @@ jobs:
         with: {version: v4.3.3}
       - run: helm lint --strict charts/korral
       - run: python3 hack/check-chart.py
-      - run: bash -n hack/*.sh && shellcheck -S warning hack/smoke.sh
+      - run: bash -n hack/*.sh && shellcheck -S warning hack/smoke.sh hack/repair-demo.sh
 
   e2e:
     runs-on: ubuntu-24.04

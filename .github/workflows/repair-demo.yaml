@@ -1,0 +1,37 @@
+name: Repair demo
+on:
+  push:
+    branches: [main, "ci/**"]
+    paths: [charts/**, cmd/gpu-scheduler/**, pkg/**, go.mod, Dockerfile, hack/kind.yaml, hack/repair-demo.sh, .github/workflows/repair-demo.yaml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  demo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: asancheza/gpumend
+          ref: f509f628527433714fc5314b632e40430e1a0207
+          path: gpumend
+      - uses: azure/setup-helm@v5.1.0
+        with: {version: v4.3.3}
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          load: true
+          tags: ghcr.io/asancheza/korral:ci
+          build-args: VERSION=ci
+          cache-from: type=gha
+      - run: docker build -q -t gpumend:dev gpumend
+      - name: kind cluster
+        run: |
+          curl -fsSL -o /tmp/kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+          chmod +x /tmp/kind
+          /tmp/kind create cluster --config hack/kind.yaml --wait 3m
+          /tmp/kind load docker-image ghcr.io/asancheza/korral:ci gpumend:dev
+      - run: GPUMEND=gpumend hack/repair-demo.sh --set image.tag=ci

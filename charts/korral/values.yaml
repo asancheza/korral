@@ -26,8 +26,8 @@ pluginArgs:
 # Only this account may set health.recoveredAnnotation on a PodGroup. The policy
 # is installed when pluginArgs.health.recoveredPriority is true.
 repairServiceAccount:
-  namespace: gpumend
-  name: gpumend
+  namespace: gpumend-system
+  name: gpumend-operator
 
 # Requires the Prometheus Operator CRDs.
 serviceMonitor:
