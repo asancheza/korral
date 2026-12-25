@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Korral is a Kubernetes scheduler plugin that keeps distributed GPU training jobs in as few racks as possible, with team quotas and starvation protection.">
+  <meta name="color-scheme" content="dark light">
+  <title>Korral - GPU jobs belong together</title>
+  <link rel="icon" href="mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="landing.css">
+  <link rel="stylesheet" href="korral.css">
+  <script src="site.js" defer></script>
+  <script src="sim.js" defer></script>
+</head>
+<body class="landing">
+  <a class="skip" href="#main">Skip to content</a>
+  <div class="announcement"><span><strong>GPU scheduling for Kubernetes.</strong> Meet Korral.</span><a href="#results">See the benchmark &rarr;</a></div>
+  <div class="home-shell">
+  <header>
+    <nav class="wrap" aria-label="Main navigation">
+      <a class="brand" href="index.html"><img src="mark.svg" width="25" height="25" alt="">Korral</a>
+      <div class="nav-links">
+        <a href="#features">Product</a>
+        <a href="#results">Benchmark</a>
+        <a href="#limits">Limits</a>
+        <button id="theme-toggle" type="button" aria-label="Switch color theme" hidden>
+          <svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/></svg>
+          <svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10Z"/></svg>
+        </button>
+      </div>
+      <a class="button primary small" href="#start">Get started</a>
+    </nav>
+  </header>
+  <main id="main" class="wrap">
+    <section class="hero" aria-labelledby="hero-title">
+      <h1 id="hero-title">GPU jobs<br>belong together.</h1>
+      <div class="hero-actions">
+        <div class="buttons">
+          <a class="button primary" href="#start">Try Korral</a>
+          <a class="button" href="https://github.com/asancheza/korral">View the source &rarr;</a>
+        </div>
+        <a class="release-link" href="#limits"><span>MVP</span> Tested on simulated nodes <span aria-hidden="true">&rarr;</span></a>
+      </div>
+      <figure class="terminal product-shot">
+        <div class="sim">
+          <div class="sim-bar"><strong>Place one training job</strong>
+            <div class="sim-sizes" role="group" aria-labelledby="size-label"><span id="size-label">Job size</span><button type="button" data-pods="4" aria-pressed="false">16 GPUs</button><button type="button" data-pods="8" aria-pressed="true">32 GPUs</button><button type="button" data-pods="16" aria-pressed="false">64 GPUs</button></div>
+          </div>
+          <div class="sim-panels">
+            <div class="sim-panel"><div class="sim-head"><span>Fill the fullest nodes</span><output id="count-packed"></output></div><div class="sim-racks" id="sim-packed" aria-hidden="true"></div></div>
+            <div class="sim-panel"><div class="sim-head"><span>Korral</span><output id="count-korral"></output></div><div class="sim-racks" id="sim-korral" aria-hidden="true"></div></div>
+          </div>
+          <div class="sim-legend"><span><i class="job"></i>This job</span><span><i class="used"></i>In use</span><span><i></i>Free</span><span>Each cell is 4 GPUs</span></div>
+        </div>
+        <figcaption>Simplified model running in your browser &middot; illustrative cluster &middot; measured results below</figcaption>
+      </figure>
+    </section>
+    <section id="features" class="product-section" aria-labelledby="features-title">
+      <div class="section-intro">
+        <div><div class="eyebrow">Built on the scheduler framework</div><h2 id="features-title">Placement that knows<br>where the racks are.</h2></div>
+        <div><p>Workers in a distributed training job talk to each other constantly. Korral looks for the fewest racks that can hold the whole job, and still runs it when one rack is not enough.</p><p class="small">An out-of-tree plugin for kube-scheduler 1.37, written in Go.</p></div>
+      </div>
+      <div class="grid">
+        <article class="card"><div class="feature-art" aria-hidden="true"><svg viewBox="0 0 260 160"><rect x="20" y="28" width="98" height="104" rx="8"/><rect x="142" y="28" width="98" height="104" rx="8"/><circle cx="50" cy="58" r="10"/><circle cx="88" cy="58" r="10"/><circle cx="50" cy="96" r="10"/><circle cx="88" cy="96" r="10"/><path class="chart-line" d="M172 78l14 14 26-30"/><text x="69" y="150">4 of 4 fit</text><text x="191" y="150">Start together</text></svg></div><span class="number">01 / Start</span><h3>All pods or none</h3><p>Uses the PodGroup gang scheduling built into Kubernetes, so half-started jobs do not hold GPUs while they wait.</p></article>
+        <article class="card"><div class="feature-art" aria-hidden="true"><svg viewBox="0 0 260 160"><rect x="20" y="14" width="60" height="112" rx="6"/><rect x="100" y="14" width="60" height="112" rx="6"/><rect x="180" y="14" width="60" height="112" rx="6"/><path d="M32 36h36M32 58h36M32 80h36M32 102h36M192 36h36M192 58h36M192 80h36M192 102h36"/><path class="chart-line" d="M112 36h36M112 58h36M112 80h36M112 102h36"/><text x="130" y="150">Fewest racks first</text></svg></div><span class="number">02 / Place</span><h3>Fewest racks first</h3><p>Tries the single rack with the least room left over, then the smallest set of racks. Make one rack mandatory when a job needs it.</p></article>
+        <article class="card"><div class="feature-art" aria-hidden="true"><svg viewBox="0 0 260 160"><rect x="20" y="26" width="150" height="26" rx="5"/><rect x="20" y="66" width="96" height="26" rx="5"/><rect x="20" y="106" width="126" height="26" rx="5"/><path class="chart-line" d="M196 18v122"/><text x="95" y="43">research</text><text x="68" y="83">product</text><text x="83" y="123">waiting</text><text x="224" y="84">Limit</text></svg></div><span class="number">03 / Share</span><h3>Quotas that queue</h3><p>Over its GPU limit, a team&#39;s job waits in line instead of being rejected. Weighted ordering decides whose turn is next.</p></article>
+        <article class="card"><span class="number">04 / Protect</span><h3>Reservations for large jobs</h3><p>After a configurable wait, Korral can hold nodes for a large job that never fits. It shortens the longest wait and costs utilization.</p></article>
+        <article class="card"><span class="number">05 / Recover</span><h3>No state to lose</h3><p>After a restart, quotas are rebuilt from pods and reservations from PodGroup age. End-to-end tests kill the scheduler mid-load.</p></article>
+        <article class="card"><span class="number">06 / Pack</span><h3>Leave whole nodes free</h3><p>Fills nodes that are already in use and steers pods that need no GPU away from GPU nodes.</p></article>
+      </div>
+    </section>
+    <section id="results" class="product-section" aria-labelledby="results-title">
+      <div class="section-intro"><div><div class="eyebrow">512 simulated GPUs, saturated</div><h2 id="results-title">Same utilization.<br>Far fewer split jobs.</h2></div><p>Compared with Kubernetes 1.37.4 gang scheduling tuned to pack nodes. Same workload for every variant: 400 jobs at 1.5&times; load, average of three seeds.</p></div>
+      <div class="stats">
+        <div><strong>55%</strong><p>of gangs that fit in one rack stay in one, up from 6%</p></div>
+        <div><strong>88.4%</strong><p>useful GPU utilization, against 88.5% for tuned Kubernetes</p></div>
+        <div><strong>&minus;25%</strong><p>pods placed per second, the price of the extra planning (single run)</p></div>
+      </div>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Benchmark results"><table class="results">
+        <thead><tr><th scope="col">Metric</th><th scope="col">Kubernetes, packed</th><th scope="col">Kubernetes, one rack required</th><th scope="col">Korral</th><th scope="col">Korral + reservations</th></tr></thead>
+        <tbody><tr><th scope="row">Useful utilization</th><td>88.5%</td><td>81.7%</td><td class="ours">88.4%</td><td class="ours">80.0%</td></tr><tr><th scope="row">Gangs in a single rack*</th><td>6%</td><td>100%</td><td class="ours">55%</td><td class="ours">61%</td></tr><tr><th scope="row">Mean wait</th><td>8.1 s</td><td>12.7 s</td><td class="ours">7.8 s</td><td class="ours">12.1 s</td></tr><tr><th scope="row">Max wait</th><td>156 s</td><td>202 s</td><td class="ours">148 s</td><td class="ours">120 s</td></tr><tr><th scope="row">Mean wait, 64+ GPU jobs</th><td>49.0 s</td><td>90.9 s</td><td class="ours">46.7 s</td><td class="ours">59.2 s</td></tr><tr><th scope="row">Makespan</th><td>228 s</td><td>248 s</td><td class="ours">218 s</td><td class="ours">252 s</td></tr></tbody>
+      </table></div>
+      <p class="fine">* Of multi-pod jobs small enough to fit in one rack. Reservations start after 20 s in this test and cost 8 points of utilization, so start with them off. Ranges per seed, a lighter load, and raw data are in the <a href="https://github.com/asancheza/korral#resultados">README (Spanish)</a>. A comparison with Kueue and Volcano is in progress.</p>
+    </section>
+    <section id="start" class="product-section" aria-labelledby="start-title">
+      <div class="install">
+        <div>
+          <div class="eyebrow">Build from source</div>
+          <h2 id="start-title">Clone. Test.<br>Build.</h2>
+          <p class="muted">Needs Go 1.26 or later. These steps run the unit tests and build the scheduler without a cluster.</p>
+        </div>
+        <div>
+          <div class="command-row">
+            <pre><code id="start-command">git clone https://github.com/asancheza/korral.git
+cd korral
+go test ./pkg/...
+go build -o bin/gpu-scheduler ./cmd/gpu-scheduler</code></pre>
+            <button class="install-copy" type="button" data-copy="start-command" hidden>Copy commands</button>
+          </div>
+          <p class="notice"><strong>Off by default in Kubernetes.</strong> Korral needs the <code>GenericWorkload</code> (beta) and <code>TopologyAwareWorkloadScheduling</code> (alpha) feature gates.</p>
+          <details>
+            <summary>Run it against a simulated cluster</summary>
+            <p>With Docker and KWOK v0.8.0, <code>hack/cluster.sh up</code> starts a Kubernetes 1.37.4 API server with simulated nodes. The <a href="https://github.com/asancheza/korral#uso">README</a> covers the end-to-end tests and the benchmark, and <a href="https://github.com/asancheza/korral/blob/main/config/plugin.yaml">plugin.yaml</a> shows teams, weights, limits, and reservations.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+    <section id="limits" class="product-section" aria-labelledby="limits-title">
+      <div class="section-intro"><div><div class="eyebrow">Before you rely on it</div><h2 id="limits-title">What it does<br>not prove yet.</h2></div><p>Korral is an MVP. It has not run on physical GPUs or in production.</p></div>
+      <div class="limits">
+        <div><h3>No training speedup measured</h3><p>Nodes are simulated with KWOK. The benchmark shows where jobs land, not how much faster they train.</p></div>
+        <div><h3>Fair sharing is unproven</h3><p>Weighted ordering between teams passes unit tests, but the benchmark shows no clear effect.</p></div>
+        <div><h3>It matches utilization, not beats it</h3><p>Kubernetes tuned to pack nodes uses GPUs just as well. The gain is in keeping jobs together.</p></div>
+        <div><h3>Counts GPUs per node</h3><p>The kubelet picks the exact GPU. Topology inside a node, such as NVLink, is not considered.</p></div>
+      </div>
+    </section>
+    <section class="closing"><h2>One job.<br>As few racks as possible.</h2><p>Read the code, run the benchmark, and check the numbers yourself.</p><div class="buttons"><a class="button primary" href="#start">Get started</a><a class="button" href="https://github.com/asancheza/korral">View on GitHub</a></div></section>
+  </main>
+  <footer>
+    <div class="site-footer">
+      <a class="brand" href="index.html"><img src="mark.svg" width="25" height="25" alt="">Korral</a>
+      <div><strong>Product</strong><a href="#features">Features</a><a href="#results">Benchmark</a><a href="#limits">Limits</a></div>
+      <div><strong>Resources</strong><a href="https://github.com/asancheza/korral#readme">Documentation (Spanish)</a><a href="https://github.com/asancheza/korral">Source</a><a href="https://github.com/asancheza/korral/issues">Issues</a></div>
+      <p>GPU scheduling for Kubernetes.<br>Built on the official scheduler framework.</p>
+    </div>
+  </footer>
+  </div>
+  <div id="status" class="status" role="status" aria-live="polite"></div>
+</body>
+</html>

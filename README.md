@@ -1,4 +1,6 @@
-# gpu-scheduler
+# Korral
+
+[Web](https://alejandrosanchezacosta.com/korral/) · el binario y el módulo de Go se llaman `gpu-scheduler`.
 
 Plugin out-of-tree para el scheduler framework de Kubernetes que coloca trabajos
 de entrenamiento con GPUs: gangs completos, racks, cuotas por equipo y reservas
