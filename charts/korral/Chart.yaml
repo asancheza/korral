@@ -1,0 +1,10 @@
+apiVersion: v2
+name: korral
+description: GPU scheduler for Kubernetes with gang scheduling, racks, team quotas, and reservations
+type: application
+version: 0.1.0
+appVersion: 0.1.0
+kubeVersion: ">=1.37.0-0 <1.38.0-0"
+home: https://asancheza.github.io/korral/
+sources: [https://github.com/asancheza/korral]
+keywords: [gpu, scheduler, gang-scheduling, kubernetes]

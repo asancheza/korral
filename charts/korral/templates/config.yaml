@@ -1,0 +1,40 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "korral.name" . }}
+  labels: {{- include "korral.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    apiVersion: kubescheduler.config.k8s.io/v1
+    kind: KubeSchedulerConfiguration
+    leaderElection:
+      leaderElect: true
+      resourceName: {{ include "korral.name" . }}
+      resourceNamespace: {{ .Release.Namespace }}
+    profiles:
+      - schedulerName: {{ .Values.schedulerName }}
+        plugins:
+          queueSort:
+            enabled: [{name: GPUScheduling}]
+            disabled: [{name: PrioritySort}]
+          preFilter:
+            enabled: [{name: GPUScheduling}]
+          filter:
+            enabled: [{name: GPUScheduling}]
+          preScore:
+            enabled: [{name: GPUScheduling}]
+          score:
+            enabled: [{name: GPUScheduling, weight: 10}]
+          postBind:
+            enabled: [{name: GPUScheduling}]
+          placementGenerate:
+            enabled: [{name: GPUScheduling}]
+            disabled: [{name: TopologyPlacementGenerator}]
+          placementScore:
+            enabled:
+              - {name: PodGroupPodsCount, weight: 100}
+              - {name: GPUScheduling, weight: 1}
+            disabled: [{name: "*"}]
+        pluginConfig:
+          - name: GPUScheduling
+            args: {{- toYaml .Values.pluginArgs | nindent 14 }}

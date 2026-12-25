@@ -1,0 +1,81 @@
+name: CI
+on:
+  push:
+    branches: [main, "ci/**"]
+    paths-ignore: [docs/**]
+  pull_request:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with: {go-version-file: go.mod}
+      - run: test -z "$(gofmt -l cmd internal pkg test | tee /dev/stderr)"
+      - run: go vet ./... && go vet -tags e2e ./test/...
+      - run: go test -race ./...
+
+  chart:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: azure/setup-helm@v5.1.0
+        with: {version: v4.3.3}
+      - run: helm lint --strict charts/korral
+      - run: python3 hack/check-chart.py
+      - run: bash -n hack/*.sh && shellcheck -S warning hack/smoke.sh
+
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with: {go-version-file: go.mod}
+      - name: Simulated cluster
+        run: |
+          mkdir -p bin
+          for b in kwok kwokctl; do
+            curl -fsSL -o bin/$b "https://github.com/kubernetes-sigs/kwok/releases/download/v0.8.0/$b-linux-amd64"
+          done
+          chmod +x bin/*
+          go build -o bin/gpu-scheduler ./cmd/gpu-scheduler
+          hack/cluster.sh up
+      - run: go test -tags e2e -v -count=1 -timeout 25m -skip '^TestExternos' ./test/e2e
+
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: azure/setup-helm@v5.1.0
+        with: {version: v4.3.3}
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          load: true
+          tags: ghcr.io/asancheza/korral:ci
+          build-args: VERSION=ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: kind cluster
+        run: |
+          curl -fsSL -o /tmp/kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+          chmod +x /tmp/kind
+          /tmp/kind create cluster --config hack/kind.yaml --wait 3m --retain
+          /tmp/kind load docker-image ghcr.io/asancheza/korral:ci
+      - run: hack/smoke.sh --set image.tag=ci
+      - if: failure()
+        run: |
+          for n in $(/tmp/kind get nodes); do
+            echo "== $n"; docker exec "$n" journalctl -u kubelet --no-pager -n 30 | cut -c1-300
+          done

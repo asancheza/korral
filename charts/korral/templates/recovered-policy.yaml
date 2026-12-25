@@ -1,0 +1,37 @@
+{{- $health := .Values.pluginArgs.health | default dict }}
+{{- if $health.recoveredPriority }}
+{{- $key := $health.recoveredAnnotation | default "gpumend.io/recovered-at" }}
+{{- $name := printf "%s-recovered-annotation" (include "korral.clusterName" .) }}
+{{- $repair := .Values.repairServiceAccount }}
+# Without this policy, anyone who can create PodGroups could jump the queue.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+  labels: {{- include "korral.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [scheduling.k8s.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [podgroups]
+  variables:
+    - name: new
+      expression: "object.metadata.?annotations[?'{{ $key }}'].orValue('')"
+    - name: old
+      expression: "oldObject == null ? '' : oldObject.metadata.?annotations[?'{{ $key }}'].orValue('')"
+  validations:
+    - expression: "variables.new == variables.old || request.userInfo.username == 'system:serviceaccount:{{ $repair.namespace }}:{{ $repair.name }}'"
+      message: only the repair controller may change {{ $key }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+  labels: {{- include "korral.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $name }}
+  validationActions: [Deny]
+{{- end }}

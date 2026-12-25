@@ -1,0 +1,47 @@
+# Pods opt in with spec.schedulerName. The default scheduler keeps the rest.
+schedulerName: korral
+
+image:
+  repository: ghcr.io/asancheza/korral
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# One replica is active; the others wait for the lease.
+replicas: 2
+
+# Arguments of the GPUScheduling plugin, passed as they are. Unknown fields are
+# rejected at startup. See config/plugin.yaml in the repository for all of them.
+pluginArgs:
+  resource: nvidia.com/gpu
+  rackLabel: topology.kubernetes.io/rack
+  teams: []
+  #  - {name: research, namespaces: [research], weight: 2, gpuLimit: 256}
+  #  - {name: product, namespaces: [product], weight: 1}
+
+# Only this account may set health.recoveredAnnotation on a PodGroup. The policy
+# is installed when pluginArgs.health.recoveredPriority is true.
+repairServiceAccount:
+  namespace: gpumend
+  name: gpumend
+
+# Requires the Prometheus Operator CRDs.
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  labels: {}
+
+# ConfigMap for the Grafana dashboard sidecar.
+dashboard:
+  enabled: false
+  labels:
+    grafana_dashboard: "1"
+
+logLevel: 2
+extraArgs: []
+priorityClassName: system-cluster-critical
+resources:
+  requests: {cpu: 100m, memory: 128Mi}
+nodeSelector: {}
+tolerations: []
