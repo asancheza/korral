@@ -14,6 +14,8 @@ type rackUsage struct{ free, capacity int64 }
 type scoreState struct {
 	request int64
 	racks   map[string]rackUsage
+	// avoidSuspects deja los nodos sospechosos para el final.
+	avoidSuspects bool
 }
 
 func (s *scoreState) Clone() fwk.StateData { return s }
@@ -25,6 +27,9 @@ func (pl *Plugin) PreScore(_ context.Context, state fwk.CycleState, pod *v1.Pod,
 	}
 	s := &scoreState{request: pl.request(pod), racks: map[string]rackUsage{}}
 	if s.request > 0 {
+		if s.avoidSuspects, err = pl.avoidsSuspects(pod); err != nil {
+			return fwk.AsStatus(err)
+		}
 		for _, n := range nodes {
 			if rack, ok := n.Node().Labels[pl.args.RackLabel]; ok {
 				u := s.racks[rack]
@@ -52,7 +57,7 @@ func (pl *Plugin) Score(_ context.Context, state fwk.CycleState, _ *v1.Pod, node
 		}
 		return 0, nil
 	}
-	if capacity == 0 {
+	if capacity == 0 || s.avoidSuspects && pl.args.Health.suspect(node.Node()) {
 		return 0, nil
 	}
 	score := 70 * (capacity - (free - s.request)) / capacity

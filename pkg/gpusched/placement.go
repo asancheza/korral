@@ -48,11 +48,16 @@ func (pl *Plugin) GeneratePlacements(_ context.Context, _ fwk.PodGroupCycleState
 		return nil, fwk.AsStatus(err)
 	}
 
+	avoid, err := pl.avoidsSuspects(pods[0])
+	if err != nil {
+		return nil, fwk.AsStatus(err)
+	}
 	pl.refreshBackfill()
 	longest := longestPod(pods)
 	byName := make(map[string]fwk.NodeInfo, len(parent.Nodes))
 	byRack := map[string][]fwk.NodeInfo{}
 	var inventory, unreserved []planner.Node
+	suspects := sets.New[string]()
 	for _, n := range parent.Nodes {
 		node := n.Node()
 		rack, ok := node.Labels[label]
@@ -73,6 +78,9 @@ func (pl *Plugin) GeneratePlacements(_ context.Context, _ fwk.PodGroupCycleState
 			Free: capacity - n.GetRequested().GetScalarResources()[pl.resource],
 		}
 		inventory = append(inventory, p)
+		if avoid && pl.args.Health.suspect(node) {
+			suspects.Insert(node.Name)
+		}
 		if _, blocked := pl.reservation.blocks(longest, node.Name); !blocked {
 			unreserved = append(unreserved, p)
 		}
@@ -101,7 +109,11 @@ func (pl *Plugin) GeneratePlacements(_ context.Context, _ fwk.PodGroupCycleState
 		if !required {
 			opts.Limit = pl.args.MaxPlacements
 		}
-		for _, c := range planner.Candidates(unreserved, gang, opts) {
+		candidates := planner.Candidates(without(unreserved, suspects), gang, opts)
+		if len(candidates) == 0 && suspects.Len() > 0 {
+			candidates = planner.Candidates(unreserved, gang, opts)
+		}
+		for _, c := range candidates {
 			p := &fwk.Placement{Name: c.Name()}
 			for _, name := range c.Nodes {
 				p.Nodes = append(p.Nodes, byName[name])
@@ -110,7 +122,7 @@ func (pl *Plugin) GeneratePlacements(_ context.Context, _ fwk.PodGroupCycleState
 		}
 		if len(out) == 0 {
 			why = gangReason(inventory, gang, required)
-			pl.maybeReserve(key, pl.teamLabel(group.Namespace), group.CreationTimestamp.Time, priority(pods[0]), inventory, gang, required)
+			pl.maybeReserve(key, pl.teamLabel(group.Namespace), group.CreationTimestamp.Time, priority(pods[0]), inventory, suspects, gang, required)
 		}
 	} else {
 		pl.reservation.release(key, outcomeQuota)
@@ -167,7 +179,7 @@ func (pl *Plugin) requiredDomain(label string, required bool, scheduled []*v1.Po
 // eligible descarta nodos que ningún pod del gang podría usar, para no
 // proponerlos ni reservarlos.
 func (pl *Plugin) eligible(pods []*v1.Pod, node *v1.Node) bool {
-	if node.Spec.Unschedulable {
+	if node.Spec.Unschedulable || pl.args.Health.failed(node) {
 		return false
 	}
 	return slices.ContainsFunc(pods, func(p *v1.Pod) bool {
@@ -198,7 +210,7 @@ func (pl *Plugin) gangWithinQuota(namespace string, gang planner.Gang) (bool, er
 	return used <= *team.GPULimit, nil
 }
 
-func (pl *Plugin) maybeReserve(key, team string, created time.Time, prio int32, inventory []planner.Node, gang planner.Gang, required bool) {
+func (pl *Plugin) maybeReserve(key, team string, created time.Time, prio int32, inventory []planner.Node, suspects sets.Set[string], gang planner.Gang, required bool) {
 	if pl.args.ReserveAfter.Duration == 0 || now().Sub(created) < pl.args.ReserveAfter.Duration {
 		return
 	}
@@ -217,7 +229,11 @@ func (pl *Plugin) maybeReserve(key, team string, created time.Time, prio int32, 
 	if !pl.reservation.canReserve(key, prio) {
 		return
 	}
-	if nodes := planner.Reserve(inventory, gang, required); nodes != nil {
+	nodes := planner.Reserve(without(inventory, suspects), gang, required)
+	if nodes == nil && suspects.Len() > 0 {
+		nodes = planner.Reserve(inventory, gang, required)
+	}
+	if nodes != nil {
 		var until time.Time
 		if pl.args.Backfill {
 			until = pl.freeAt(key, sets.New(nodes...))
@@ -226,8 +242,15 @@ func (pl *Plugin) maybeReserve(key, team string, created time.Time, prio int32, 
 	}
 }
 
-// ScorePlacement devuelve un coste: primero racks usados y después GPUs que
-// quedarían libres en ellos. NormalizePlacementScore lo convierte en nota.
+func without(nodes []planner.Node, excluded sets.Set[string]) []planner.Node {
+	if excluded.Len() == 0 {
+		return nodes
+	}
+	return slices.DeleteFunc(slices.Clone(nodes), func(n planner.Node) bool { return excluded.Has(n.Name) })
+}
+
+// ScorePlacement devuelve un coste: primero nodos sospechosos, si el gang los
+// evita; después racks usados y por último GPUs que quedarían libres en ellos. NormalizePlacementScore lo convierte en nota.
 func (pl *Plugin) ScorePlacement(_ context.Context, _ fwk.PlacementCycleState, pg fwk.PodGroupInfo, placement *fwk.PodGroupAssignments) (int64, *fwk.Status) {
 	label := pl.args.RackLabel
 	rackOf := make(map[string]string, len(placement.Nodes))
@@ -241,7 +264,20 @@ func (pl *Plugin) ScorePlacement(_ context.Context, _ fwk.PlacementCycleState, p
 		free[rack] += n.GetAllocatable().GetScalarResources()[pl.resource] - n.GetRequested().GetScalarResources()[pl.resource]
 	}
 	used := map[string]bool{}
-	var left int64
+	var left, suspects int64
+	avoid := false
+	if len(placement.ProposedAssignments) > 0 {
+		var err error
+		if avoid, err = pl.avoidsSuspects(placement.ProposedAssignments[0].GetPod()); err != nil {
+			return 0, fwk.AsStatus(err)
+		}
+	}
+	risky := sets.New[string]()
+	for _, n := range placement.Nodes {
+		if avoid && pl.args.Health.suspect(n.Node()) {
+			risky.Insert(n.Node().Name)
+		}
+	}
 	for _, a := range placement.ProposedAssignments {
 		rack := rackOf[a.GetNodeName()]
 		if !used[rack] {
@@ -249,8 +285,11 @@ func (pl *Plugin) ScorePlacement(_ context.Context, _ fwk.PlacementCycleState, p
 			left += free[rack]
 		}
 		left -= pl.request(a.GetPod())
+		if risky.Has(a.GetNodeName()) {
+			suspects++
+		}
 	}
-	return int64(len(used))*1_000_000 + left, nil
+	return suspects*1_000_000_000 + int64(len(used))*1_000_000 + left, nil
 }
 
 func (pl *Plugin) PlacementScoreExtensions() fwk.PlacementScoreExtensions { return pl }

@@ -32,24 +32,26 @@ type fairEntry struct {
 	start    float64
 	gpus     int64
 	admitted bool
+	// recovered pasa por delante del reparto. Se decide al llegar y no cambia.
+	recovered bool
 }
 
 func newFairQueue() *fairQueue {
 	return &fairQueue{finish: map[string]float64{}, entries: map[string]*fairEntry{}, waiting: map[string]int{}, weights: map[string]int64{}}
 }
 
-func (q *fairQueue) tag(key string, team *Team, gpus int64) float64 {
+func (q *fairQueue) tag(key string, team *Team, gpus int64, recovered func() bool) (float64, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if e, ok := q.entries[key]; ok {
-		return e.start
+		return e.start, e.recovered
 	}
-	e := &fairEntry{team: team.Name, start: max(q.virtual, q.finish[team.Name]), gpus: max(gpus, 1)}
+	e := &fairEntry{team: team.Name, start: max(q.virtual, q.finish[team.Name]), gpus: max(gpus, 1), recovered: recovered()}
 	q.entries[key] = e
 	q.finish[team.Name] = e.start + float64(e.gpus)/float64(team.Weight)
 	q.waiting[team.Name]++
 	q.weights[team.Name] = team.Weight
-	return e.start
+	return e.start, e.recovered
 }
 
 // admitted indica si es la primera vez que se admite el trabajo.
@@ -92,22 +94,28 @@ func (q *fairQueue) leave(e *fairEntry) {
 	}
 }
 
-// Less ordena por prioridad, después por reparto entre equipos y al final por
+// Less ordena por prioridad, después los recreados tras una avería (si están
+// activados), después por reparto entre equipos y al final por
 // antigüedad.
 func (pl *Plugin) Less(a, b fwk.QueuedEntityInfo) bool {
 	if pa, pb := a.GetPriority(), b.GetPriority(); pa != pb {
 		return pa > pb
 	}
-	if ta, tb := pl.fairTag(a), pl.fairTag(b); ta != tb {
+	ta, ra := pl.fairTag(a)
+	tb, rb := pl.fairTag(b)
+	if ra != rb {
+		return ra
+	}
+	if ta != tb {
 		return ta < tb
 	}
 	return a.GetTimestamp().Before(b.GetTimestamp())
 }
 
-func (pl *Plugin) fairTag(e fwk.QueuedEntityInfo) float64 {
+func (pl *Plugin) fairTag(e fwk.QueuedEntityInfo) (float64, bool) {
 	entity, ok := e.(framework.QueuedEntityInfo)
 	if !ok {
-		return 0
+		return 0, false
 	}
 	var first *v1.Pod
 	var gpus int64
@@ -119,7 +127,7 @@ func (pl *Plugin) fairTag(e fwk.QueuedEntityInfo) float64 {
 		return true
 	})
 	if first == nil {
-		return 0
+		return 0, false
 	}
-	return pl.queue.tag(entityKey(first), pl.team(first.Namespace), gpus)
+	return pl.queue.tag(entityKey(first), pl.team(first.Namespace), gpus, func() bool { return pl.recovered(first) })
 }

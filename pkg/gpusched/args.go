@@ -27,7 +27,8 @@ type Args struct {
 	ReservationTTL metav1.Duration `json:"reservationTTL"`
 	// Backfill deja usar los nodos reservados a los pods cuyo
 	// activeDeadlineSeconds acaba antes de que el gang pueda arrancar.
-	Backfill bool `json:"backfill"`
+	Backfill bool   `json:"backfill"`
+	Health   Health `json:"health"`
 	// Teams define cuotas y pesos. Un namespace sin equipo forma el suyo
 	// propio, con peso 1 y sin límite.
 	Teams []Team `json:"teams"`
@@ -50,6 +51,13 @@ func parseArgs(obj runtime.Object) (*Args, error) {
 		ReserveAfter:   metav1.Duration{Duration: 5 * time.Minute},
 		ReservationTTL: metav1.Duration{Duration: 30 * time.Minute},
 		Backfill:       true,
+		Health: Health{
+			Label:               "gpumend.io/health",
+			SuspectValue:        "suspect",
+			FailedValue:         "failed",
+			AvoidSuspectFrom:    64,
+			RecoveredAnnotation: "gpumend.io/recovered-at",
+		},
 	}
 	if obj != nil {
 		unknown, ok := obj.(*runtime.Unknown)
@@ -77,6 +85,9 @@ func (a *Args) validate() error {
 	}
 	if a.ReserveAfter.Duration > 0 && a.ReservationTTL.Duration <= 0 {
 		return fmt.Errorf("reservationTTL debe ser positivo si hay reservas")
+	}
+	if err := a.Health.validate(); err != nil {
+		return err
 	}
 	names, namespaces := sets.New[string](), sets.New[string]()
 	for i := range a.Teams {

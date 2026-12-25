@@ -27,6 +27,8 @@ func TestParseArgs(t *testing.T) {
 		"namespace repetido":   {`{"teams":[{"name":"a","namespaces":["x"]},{"name":"b","namespaces":["x"]}]}`, "más de un equipo"},
 		"peso negativo":        {`{"teams":[{"name":"a","namespaces":["x"],"weight":-1}]}`, "weight"},
 		"reserva sin duración": {`{"reserveAfter":"1m","reservationTTL":"0s"}`, "reservationTTL"},
+		"salud a medias":       {`{"health":{"avoidSuspectFrom":8}}`, ""},
+		"salud sin valor":      {`{"health":{"failedValue":""}}`, "failedValue"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := parseArgs(&runtime.Unknown{Raw: []byte(tc.raw)})
@@ -35,6 +37,11 @@ func TestParseArgs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func tag(q *fairQueue, key string, team *Team, gpus int64) float64 {
+	start, _ := q.tag(key, team, gpus, func() bool { return false })
+	return start
 }
 
 // Un equipo que encola mucho de golpe no retrasa al que llega después, y con
@@ -49,7 +56,7 @@ func TestFairQueueReparto(t *testing.T) {
 	var items []item
 	for _, team := range []*Team{heavy, light} {
 		for i := range 30 {
-			items = append(items, item{team, q.tag(fmt.Sprint(team.Name, i), team, 8)})
+			items = append(items, item{team, tag(q, fmt.Sprint(team.Name, i), team, 8)})
 		}
 	}
 	slices.SortStableFunc(items, func(a, b item) int { return int(a.tag - b.tag) })
@@ -67,11 +74,11 @@ func TestFairQueueReparto(t *testing.T) {
 func TestFairQueueEtiqueta(t *testing.T) {
 	q := newFairQueue()
 	a, b := &Team{Name: "a", Weight: 1}, &Team{Name: "b", Weight: 1}
-	first := q.tag("a0", a, 8)
+	first := tag(q, "a0", a, 8)
 	for i := 1; i < 10; i++ {
-		q.tag(fmt.Sprint("a", i), a, 8)
+		tag(q, fmt.Sprint("a", i), a, 8)
 	}
-	if q.tag("a0", a, 8) != first {
+	if tag(q, "a0", a, 8) != first {
 		t.Error("la etiqueta cambió al consultarla otra vez")
 	}
 	// Admitir fuera de orden no adelanta el tiempo virtual: b llega cuando a ha
@@ -79,7 +86,7 @@ func TestFairQueueEtiqueta(t *testing.T) {
 	q.admitted("a9")
 	q.admitted("a5")
 	q.admitted("a5")
-	if got := q.tag("b1", b, 8); got != 16 {
+	if got := tag(q, "b1", b, 8); got != 16 {
 		t.Errorf("etiqueta de b = %v, se esperaba 16", got)
 	}
 }
@@ -89,9 +96,9 @@ func TestFairQueueEtiqueta(t *testing.T) {
 func TestFairQueueColaVacia(t *testing.T) {
 	q := newFairQueue()
 	a, b := &Team{Name: "a", Weight: 1}, &Team{Name: "b", Weight: 1}
-	q.tag("a1", a, 100)
+	tag(q, "a1", a, 100)
 	q.forget("a1")
-	if x, y := q.tag("a2", a, 8), q.tag("b1", b, 8); x != y {
+	if x, y := tag(q, "a2", a, 8), tag(q, "b1", b, 8); x != y {
 		t.Errorf("etiquetas %v y %v, deberían empatar tras vaciarse la cola", x, y)
 	}
 }
@@ -260,5 +267,44 @@ func TestGangReason(t *testing.T) {
 	}
 	if got := gangReason(nodes[:1], two, true); got != reasonGPUs {
 		t.Errorf("no hay GPUs: %s", got)
+	}
+}
+
+func TestSalud(t *testing.T) {
+	args, err := parseArgs(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := args.Health
+	if h.RecoveredPriority {
+		t.Error("la prioridad por avería debe venir desactivada")
+	}
+	node := func(value string) *v1.Node {
+		return &v1.Node{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"gpumend.io/health": value}}}
+	}
+	if !h.failed(node("failed")) || !h.suspect(node("suspect")) {
+		t.Error("no reconoce las etiquetas del contrato")
+	}
+	for _, n := range []*v1.Node{{}, node("healthy"), node("otro")} {
+		if h.failed(n) || h.suspect(n) {
+			t.Errorf("%v debe contar como sano", n.Labels)
+		}
+	}
+	h.Label = ""
+	if h.failed(&v1.Node{}) || h.suspect(&v1.Node{}) || h.avoids(1000) {
+		t.Error("sin etiqueta configurada no debe actuar")
+	}
+}
+
+func TestRecoveredAt(t *testing.T) {
+	for value, want := range map[string]bool{
+		time.Now().Add(-time.Hour).Format(time.RFC3339): true,
+		time.Now().Add(time.Hour).Format(time.RFC3339):  false,
+		"ayer": false,
+		"":     false,
+	} {
+		if got := recoveredAt(value); got != want {
+			t.Errorf("%q: %v, se esperaba %v", value, got, want)
+		}
 	}
 }

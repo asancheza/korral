@@ -1,0 +1,34 @@
+# Only the repair controller may set, change, or remove gpumend.io/recovered-at
+# on a PodGroup. Apply this before setting health.recoveredPriority to true:
+# without it, anyone who can create PodGroups can jump the fair-sharing order.
+#
+# Replace the service account with the one your repair controller uses. If you
+# change health.recoveredAnnotation, change the key here too.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: korral-recovered-annotation
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [scheduling.k8s.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [podgroups]
+  variables:
+    - name: new
+      expression: "object.metadata.?annotations[?'gpumend.io/recovered-at'].orValue('')"
+    - name: old
+      expression: "oldObject == null ? '' : oldObject.metadata.?annotations[?'gpumend.io/recovered-at'].orValue('')"
+  validations:
+    - expression: "variables.new == variables.old || request.userInfo.username == 'system:serviceaccount:gpumend:gpumend'"
+      message: only the repair controller may change gpumend.io/recovered-at
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: korral-recovered-annotation
+spec:
+  policyName: korral-recovered-annotation
+  validationActions: [Deny]

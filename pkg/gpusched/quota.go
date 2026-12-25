@@ -108,6 +108,9 @@ func (pl *Plugin) Filter(_ context.Context, state fwk.CycleState, pod *v1.Pod, n
 	if err != nil {
 		return fwk.AsStatus(err)
 	}
+	if pl.args.Health.failed(node.Node()) {
+		return fwk.NewStatus(fwk.UnschedulableAndUnresolvable, "nodo averiado")
+	}
 	if owner, blocked := pl.reservation.blocks(pod, node.Node().Name); blocked {
 		return fwk.NewStatus(fwk.UnschedulableAndUnresolvable, "nodo reservado para "+owner)
 	}

@@ -5,6 +5,7 @@ package harness
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"os/exec"
@@ -213,6 +214,8 @@ type Job struct {
 	SameRack bool
 	// MaxDuration es la duración declarada; cero significa ninguna.
 	MaxDuration time.Duration
+	// Annotations van en los pods y en el PodGroup.
+	Annotations map[string]string
 }
 
 func (c *Cluster) CreateJob(ctx context.Context, j Job) error {
@@ -228,7 +231,7 @@ func (c *Cluster) CreateJob(ctx context.Context, j Job) error {
 	}
 	if !j.Single && c.System == Native {
 		pg := &schedulingv1beta1.PodGroup{
-			ObjectMeta: metav1.ObjectMeta{Name: j.Name, Namespace: j.Namespace},
+			ObjectMeta: metav1.ObjectMeta{Name: j.Name, Namespace: j.Namespace, Annotations: j.Annotations},
 			Spec: schedulingv1beta1.PodGroupSpec{
 				PriorityClassName: j.PriorityClass,
 				SchedulingPolicy: schedulingv1beta1.PodGroupSchedulingPolicy{
@@ -254,7 +257,8 @@ func (c *Cluster) CreateJob(ctx context.Context, j Job) error {
 		pod := &v1.Pod{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: fmt.Sprintf("%s-%d", j.Name, i), Namespace: j.Namespace,
-				Labels: map[string]string{JobLabel: j.Name},
+				Labels:      map[string]string{JobLabel: j.Name},
+				Annotations: maps.Clone(j.Annotations),
 			},
 			Spec: v1.PodSpec{
 				PriorityClassName: j.PriorityClass,
