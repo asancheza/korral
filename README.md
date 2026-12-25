@@ -166,3 +166,7 @@ bruto están en `results/`. La configuración del plugin, en `config/plugin.yaml
 
 Versiones: Kubernetes 1.37.4 (`k8s.io/*` v0.37.4) y KWOK v0.8.0. Las interfaces
 de placement son recientes: subir de versión exige revisar el plugin.
+
+## Licencia
+
+[Apache 2.0](LICENSE). La fuente Inter de la web tiene su propia licencia: [SIL OFL 1.1](docs/Inter-LICENSE.txt).
