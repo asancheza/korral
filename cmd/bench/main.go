@@ -21,7 +21,7 @@ import (
 )
 
 type variant struct {
-	// config is the one for kube-scheduler or, with Volcano, for its scheduler.
+	// config is the one for kube-scheduler or, with Volcano and KAI, for theirs.
 	// Kueue always uses config/packed.yaml.
 	name, config, gates string
 	gangPolicy          string // YuniKorn only; empty = YuniKornHard
@@ -33,6 +33,8 @@ type variant struct {
 	// declare multiplies the real duration to get the declared one; zero
 	// declares none. Users tend to ask for more than they need.
 	declare float64
+	// movable lets compaction restart the jobs of one pod.
+	movable bool
 }
 
 var equalTeams = []any{
@@ -53,13 +55,20 @@ var variants = []variant{
 		args: map[string]any{"teams": equalTeams, "reserveAfter": "20s", "reservationTTL": "60s"}},
 	{name: "plugin-backfill-3x", config: "config/plugin.yaml", gates: harness.Gates, declare: 3,
 		args: map[string]any{"teams": equalTeams, "reserveAfter": "20s", "reservationTTL": "60s"}},
+	{name: "plugin-rack", config: "config/plugin.yaml", gates: harness.Gates, rackConstraint: true,
+		args: map[string]any{"teams": equalTeams, "reserveAfter": "20s", "reservationTTL": "60s"}},
+	{name: "plugin-compact-rack", config: "config/plugin.yaml", gates: harness.Gates, rackConstraint: true, movable: true,
+		args: map[string]any{"teams": equalTeams, "reserveAfter": "20s", "reservationTTL": "60s",
+			"compaction": map[string]any{"maxMoves": 8, "after": "10s", "interval": "10s"}}},
 	{name: "kueue", system: harness.Kueue},
 	{name: "kueue-rack", system: harness.Kueue, rackConstraint: true},
 	{name: "volcano", system: harness.Volcano, config: "scheduler.conf"},
 	{name: "volcano-rack", system: harness.Volcano, config: "scheduler.conf", rackConstraint: true},
 	{name: "volcano-enqueue", system: harness.Volcano, config: "enqueue.conf"},
-	{name: "kai", system: harness.KAI},
-	{name: "kai-rack", system: harness.KAI, rackConstraint: true},
+	{name: "kai", system: harness.KAI, config: "scheduler.yaml"},
+	{name: "kai-rack", system: harness.KAI, config: "scheduler.yaml", rackConstraint: true},
+	{name: "kai-evict", system: harness.KAI, config: "evict.yaml"},
+	{name: "kai-evict-rack", system: harness.KAI, config: "evict.yaml", rackConstraint: true},
 	{name: "yunikorn", system: harness.YuniKorn, config: "1s"},
 	{name: "yunikorn-100ms", system: harness.YuniKorn, config: "100ms"},
 	{name: "yunikorn-soft", system: harness.YuniKorn, config: "100ms", gangPolicy: harness.YuniKornSoft},
@@ -72,7 +81,7 @@ func start(ctx context.Context, c *harness.Cluster, v variant, dir string) (*har
 	case harness.Volcano:
 		return c.StartVolcano(ctx, ".", dir, v.config)
 	case harness.KAI:
-		return c.StartKAI(ctx, ".", dir)
+		return c.StartKAI(ctx, ".", dir, v.config)
 	case harness.YuniKorn:
 		return c.StartYuniKorn(ctx, ".", dir, v.config, cmp.Or(v.gangPolicy, harness.YuniKornHard))
 	}

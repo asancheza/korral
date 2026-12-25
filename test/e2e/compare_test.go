@@ -39,7 +39,7 @@ func onEach(t *testing.T, racks, perRack int, test func(e *env)) {
 			case harness.Volcano:
 				e.sched, err = c.StartVolcano(ctx, root, e.dir, "scheduler.conf")
 			case harness.KAI:
-				e.sched, err = c.StartKAI(ctx, root, e.dir)
+				e.sched, err = c.StartKAI(ctx, root, e.dir, "scheduler.yaml")
 			case harness.YuniKorn:
 				e.sched, err = c.StartYuniKorn(ctx, root, e.dir, "1s", harness.YuniKornHard)
 			}

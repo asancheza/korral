@@ -47,6 +47,8 @@ var metrics = []struct {
 	{"Mean wait, small team (s)", "%.1f", func(r result) float64 { return r.WaitByTeam["product"].Mean }},
 	{"Gangs in a single rack (%)", "%.0f", func(r result) float64 { return 100 * r.SingleRack }},
 	{"Extra racks per gang", "%.2f", func(r result) float64 { return r.ExtraRacks }},
+	{"Restarted jobs", "%.0f", func(r result) float64 { return float64(r.Restarts) }},
+	{"GPUs spent on lost work (%)", "%.1f", func(r result) float64 { return 100 * r.Lost }},
 	{"Scheduler CPU (s)", "%.1f", func(r result) float64 { return r.SchedulerCPUSecs }},
 }
 

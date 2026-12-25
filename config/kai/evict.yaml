@@ -1,0 +1,4 @@
+# KAI Scheduler with its default actions, which restart running jobs:
+# consolidation, to make room for a gang, and reclaim, to share between queues.
+# preempt has nothing to do in the benchmark: every job has the same priority.
+actions: "allocate, consolidation, reclaim, preempt, stalegangeviction"

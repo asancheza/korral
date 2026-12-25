@@ -582,7 +582,7 @@ go test -tags e2e -v -count=1 -timeout 15m ./test/e2e
 
 hack/compare.sh build          # Kueue, Volcano, KAI, and YuniKorn, from their tags
 hack/compare.sh install        # their CRDs
-bin/bench run                  # 16 variants, about 3 h
+bin/bench run                  # 22 variants, more than 4 h
 bin/bench run -out results/mine -load 1.5 -jobs 400 \
   -variants gang-packed,plugin-noreserve,kueue,volcano   # any subset
 bin/bench share

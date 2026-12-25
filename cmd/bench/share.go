@@ -30,6 +30,8 @@ type shareResult struct {
 	// Queued is how many jobs of each team are still unplaced at the end. If it
 	// is zero, that team ran out of work and the measurement is not valid.
 	Queued map[string]int
+	// Restarts counts jobs evicted, whose lost work is in neither fraction.
+	Restarts int
 }
 
 // shareLoad uses pods of one whole node, so that neither fragmentation nor gangs
@@ -71,7 +73,7 @@ func shareAll(ctx context.Context, kubeconfig, out string, vs []variant, seeds s
 			if err := save(filepath.Join(out, fmt.Sprintf("share-%s-%d.json", v.name, seed)), res); err != nil {
 				return err
 			}
-			fmt.Printf("%-17s seed %d: research %.1f%%, product %.1f%%, queued %v\n", v.name, seed, 100*res.Research, 100*res.Product, res.Queued)
+			fmt.Printf("%-17s seed %d: research %.1f%%, product %.1f%%, queued %v, restarts %d\n", v.name, seed, 100*res.Research, 100*res.Product, res.Queued, res.Restarts)
 		}
 	}
 	return c.Reset(ctx)
@@ -81,7 +83,9 @@ func summarizeShare(v variant, seed uint64, t *trace) shareResult {
 	from, to := t.start.Add(shareFrom), t.start.Add(shareTo)
 	used := map[string]float64{}
 	queued := map[string]int{"research": 0, "product": 0}
+	restarts := 0
 	for _, j := range t.jobs {
+		restarts += j.restarts
 		if j.completed.IsZero() {
 			queued[j.Namespace]++
 			continue
@@ -98,7 +102,7 @@ func summarizeShare(v variant, seed uint64, t *trace) shareResult {
 		}
 	}
 	capacity := totalGPUs * (shareTo - shareFrom).Seconds()
-	return shareResult{Variant: v.name, Seed: seed, Research: used["research"] / capacity, Product: used["product"] / capacity, Queued: queued}
+	return shareResult{Variant: v.name, Seed: seed, Research: used["research"] / capacity, Product: used["product"] / capacity, Queued: queued, Restarts: restarts}
 }
 
 func reportShare(dir string) error {
@@ -106,13 +110,14 @@ func reportShare(dir string) error {
 	if err != nil || len(all) == 0 {
 		return err
 	}
-	fmt.Print("\n| Variant | Large team (% of GPUs) | Late team (% of GPUs) | Idle (%) |\n|---|---:|---:|---:|\n")
+	fmt.Print("\n| Variant | Large team (% of GPUs) | Late team (% of GPUs) | Idle or lost (%) | Restarted jobs |\n|---|---:|---:|---:|---:|\n")
 	for _, v := range variants {
-		var research, product, idle []float64
+		var research, product, idle, restarts []float64
 		for _, r := range all {
 			if r.Variant == v.name {
 				research = append(research, 100*r.Research)
 				product = append(product, 100*r.Product)
+				restarts = append(restarts, float64(r.Restarts))
 				idle = append(idle, 100*(1-r.Research-r.Product))
 			}
 		}
@@ -120,7 +125,7 @@ func reportShare(dir string) error {
 			continue
 		}
 		fmt.Printf("| %s |", v.name)
-		for _, x := range [][]float64{research, product, idle} {
+		for _, x := range [][]float64{research, product, idle, restarts} {
 			var sum float64
 			for _, y := range x {
 				sum += y

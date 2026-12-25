@@ -113,6 +113,9 @@ func (c *Cluster) Reset(ctx context.Context) error {
 		if err := c.CoreV1().Pods(ns).DeleteCollection(ctx, now, metav1.ListOptions{}); err != nil {
 			return err
 		}
+		if err := c.CoreV1().ConfigMaps(ns).DeleteCollection(ctx, now, metav1.ListOptions{LabelSelector: JobLabel}); err != nil {
+			return err
+		}
 		if err := c.SchedulingV1beta1().PodGroups(ns).DeleteCollection(ctx, now, metav1.ListOptions{}); err != nil {
 			return err
 		}
@@ -212,6 +215,8 @@ type Job struct {
 	Single bool
 	// SameRack requires a single rack.
 	SameRack bool
+	// Movable accepts compaction. It implies Single.
+	Movable bool
 	// MaxDuration is the declared duration; zero means none.
 	MaxDuration time.Duration
 	// Annotations go on the pods and on the PodGroup.
@@ -229,7 +234,12 @@ func (c *Cluster) CreateJob(ctx context.Context, j Job) error {
 			return err
 		}
 	}
-	if !j.Single && c.System == Native {
+	if j.Movable {
+		if err := c.createOwner(ctx, j); err != nil {
+			return err
+		}
+	}
+	if !j.Single && !j.Movable && c.System == Native {
 		pg := &schedulingv1beta1.PodGroup{
 			ObjectMeta: metav1.ObjectMeta{Name: j.Name, Namespace: j.Namespace, Annotations: j.Annotations},
 			Spec: schedulingv1beta1.PodGroupSpec{
@@ -249,51 +259,71 @@ func (c *Cluster) CreateJob(ctx context.Context, j Job) error {
 		}
 	}
 	errs := make([]error, j.Pods)
-	workqueue.ParallelizeUntil(ctx, 16, j.Pods, func(i int) {
-		requests := v1.ResourceList{v1.ResourceCPU: resource.MustParse("1")}
-		if j.GPUs > 0 {
-			requests[GPU] = *resource.NewQuantity(j.GPUs, resource.DecimalSI)
-		}
-		pod := &v1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: fmt.Sprintf("%s-%d", j.Name, i), Namespace: j.Namespace,
-				Labels:      map[string]string{JobLabel: j.Name},
-				Annotations: maps.Clone(j.Annotations),
-			},
-			Spec: v1.PodSpec{
-				PriorityClassName: j.PriorityClass,
-				Containers: []v1.Container{{
-					Name: "train", Image: "fake",
-					Resources: v1.ResourceRequirements{Requests: requests, Limits: requests},
-				}},
-			},
-		}
-		if j.MaxDuration > 0 {
-			seconds := int64(math.Ceil(j.MaxDuration.Seconds()))
-			pod.Spec.ActiveDeadlineSeconds, pod.Spec.TerminationGracePeriodSeconds = &seconds, new(int64)
-		}
-		switch {
-		case c.System == Kueue:
-			kueuePod(pod, j)
-		case c.System == Volcano:
-			volcanoPod(pod, j)
-		case c.System == KAI:
-			kaiPod(pod, j)
-		case c.System == YuniKorn:
-			if errs[i] = yunikornPod(pod, j, c.GangPolicy); errs[i] != nil {
-				return
-			}
-		case !j.Single:
-			pod.Spec.SchedulingGroup = &v1.PodSchedulingGroup{PodGroupName: &j.Name}
-		}
-		_, errs[i] = c.CoreV1().Pods(j.Namespace).Create(ctx, pod, metav1.CreateOptions{})
-	})
+	workqueue.ParallelizeUntil(ctx, 16, j.Pods, func(i int) { errs[i] = c.CreatePod(ctx, j, i) })
 	for _, err := range errs {
 		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// createOwner stands in for the controller of a job, which compaction requires.
+// The benchmark does its work: it creates the pods again.
+func (c *Cluster) createOwner(ctx context.Context, j Job) error {
+	_, err := c.CoreV1().ConfigMaps(j.Namespace).Create(ctx, &v1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: j.Name, Labels: map[string]string{JobLabel: j.Name}},
+	}, metav1.CreateOptions{})
+	return err
+}
+
+// CreatePod creates pod i of the job, as its controller would after losing it.
+func (c *Cluster) CreatePod(ctx context.Context, j Job, i int) error {
+	requests := v1.ResourceList{v1.ResourceCPU: resource.MustParse("1")}
+	if j.GPUs > 0 {
+		requests[GPU] = *resource.NewQuantity(j.GPUs, resource.DecimalSI)
+	}
+	pod := &v1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: fmt.Sprintf("%s-%d", j.Name, i), Namespace: j.Namespace,
+			Labels:      map[string]string{JobLabel: j.Name},
+			Annotations: maps.Clone(j.Annotations),
+		},
+		Spec: v1.PodSpec{
+			PriorityClassName: j.PriorityClass,
+			Containers: []v1.Container{{
+				Name: "train", Image: "fake",
+				Resources: v1.ResourceRequirements{Requests: requests, Limits: requests},
+			}},
+		},
+	}
+	if j.MaxDuration > 0 {
+		seconds := int64(math.Ceil(j.MaxDuration.Seconds()))
+		pod.Spec.ActiveDeadlineSeconds, pod.Spec.TerminationGracePeriodSeconds = &seconds, new(int64)
+	}
+	switch {
+	case c.System == Kueue:
+		kueuePod(pod, j)
+	case c.System == Volcano:
+		volcanoPod(pod, j)
+	case c.System == KAI:
+		kaiPod(pod, j)
+	case c.System == YuniKorn:
+		if err := yunikornPod(pod, j, c.GangPolicy); err != nil {
+			return err
+		}
+	case j.Movable:
+		owner, err := c.CoreV1().ConfigMaps(j.Namespace).Get(ctx, j.Name, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		pod.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(owner, v1.SchemeGroupVersion.WithKind("ConfigMap"))}
+		pod.Annotations = map[string]string{"korral.io/movable": "true"}
+	case !j.Single:
+		pod.Spec.SchedulingGroup = &v1.PodSchedulingGroup{PodGroupName: &j.Name}
+	}
+	_, err := c.CoreV1().Pods(j.Namespace).Create(ctx, pod, metav1.CreateOptions{})
+	return err
 }
 
 func (c *Cluster) DeleteJob(ctx context.Context, namespace, name string) error {

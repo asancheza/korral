@@ -17,8 +17,8 @@ var (
 )
 
 // StartKAI starts KAI without its operator or webhooks: scheduler, binder, and
-// the PodGroup and queue controllers.
-func (c *Cluster) StartKAI(ctx context.Context, root, dir string) (*Scheduler, error) {
+// the PodGroup and queue controllers. conf is a file of config/kai.
+func (c *Cluster) StartKAI(ctx context.Context, root, dir, conf string) (*Scheduler, error) {
 	c.System = KAI
 	s, err := newScheduler(dir)
 	if err != nil {
@@ -47,7 +47,7 @@ func (c *Cluster) StartKAI(ctx context.Context, root, dir string) (*Scheduler, e
 	if err := run("kai-binder", "--metrics-bind-address=0", "--health-probe-bind-address=0", "--max-concurrent-reconciles=100"); err != nil {
 		return fail(err)
 	}
-	if err := run("kai-scheduler", "--scheduler-conf", filepath.Join(root, "config/kai/scheduler.yaml"),
+	if err := run("kai-scheduler", "--scheduler-conf", filepath.Join(root, "config/kai", conf),
 		"--listen-address=127.0.0.1:18090", "--plugin-server-port=18091", "--schedule-period=1s"); err != nil {
 		return fail(err)
 	}

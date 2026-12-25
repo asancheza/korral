@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -49,12 +50,22 @@ type result struct {
 	// gangs.
 	ExtraRacks       float64
 	SchedulerCPUSecs float64
+	// Restarts counts jobs stopped by the scheduler, which start again from the
+	// beginning, and Lost is the fraction of the cluster spent on work thrown
+	// away. Waits are until the start that finishes.
+	Restarts int
+	Lost     float64
 }
 
 type tracked struct {
 	job
 	arrived, completed, ended time.Time
 	nodes                     map[string]string
+	// timer ends the job; deleting is set once the benchmark deletes it.
+	timer    *time.Timer
+	deleting bool
+	restarts int
+	lost     float64
 }
 
 // trace is what was observed in one run.
@@ -93,7 +104,7 @@ func execute(ctx context.Context, c *harness.Cluster, v variant, jobs []job, dir
 	defer cancel()
 
 	var mu sync.Mutex
-	var deleteErrs []error
+	var podErrs []error
 	byName := map[string]*tracked{}
 	remaining := len(jobs)
 	done := make(chan struct{})
@@ -130,13 +141,21 @@ func execute(ctx context.Context, c *harness.Cluster, v variant, jobs []job, dir
 			return
 		}
 		t.completed = at
-		time.AfterFunc(t.Duration, func() {
+		t.timer = time.AfterFunc(t.Duration, func() {
+			mu.Lock()
+			// An eviction may have stopped it while the timer was firing.
+			if !t.completed.Equal(at) {
+				mu.Unlock()
+				return
+			}
+			t.deleting = true
+			mu.Unlock()
 			err := c.DeleteJob(ctx, t.Namespace, t.Name)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
 				if ctx.Err() == nil {
-					deleteErrs = append(deleteErrs, err)
+					podErrs = append(podErrs, err)
 				}
 				return
 			}
@@ -147,10 +166,52 @@ func execute(ctx context.Context, c *harness.Cluster, v variant, jobs []job, dir
 			}
 		})
 	}
+	// lose stops a job when the scheduler evicts one of its pods, and creates the
+	// pod again. The job starts over when it has all of them.
+	lose := func(obj any) {
+		if gone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+			obj = gone.Obj
+		}
+		pod, ok := obj.(*v1.Pod)
+		if !ok {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		t := byName[pod.Labels[harness.JobLabel]]
+		if t == nil || t.deleting || ctx.Err() != nil {
+			return
+		}
+		at := time.Now()
+		if t.nodes[pod.Name] != "" {
+			delete(t.nodes, pod.Name)
+			account(-int(t.GPUs), at)
+		}
+		if !t.completed.IsZero() {
+			t.timer.Stop()
+			t.restarts++
+			if d := minTime(at, begin.Add(lastArrival)).Sub(t.completed).Seconds(); d > 0 {
+				t.lost += d * float64(t.gpus())
+			}
+			t.completed = time.Time{}
+		}
+		go func() {
+			i, err := strconv.Atoi(pod.Name[strings.LastIndex(pod.Name, "-")+1:])
+			if err == nil {
+				err = c.CreatePod(ctx, t.Job, i)
+			}
+			if err != nil && ctx.Err() == nil {
+				mu.Lock()
+				defer mu.Unlock()
+				podErrs = append(podErrs, fmt.Errorf("recreating %s: %w", pod.Name, err))
+			}
+		}()
+	}
 	factory := informers.NewSharedInformerFactory(c, 0)
 	if _, err := factory.Core().V1().Pods().Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc:    observe,
 		UpdateFunc: func(_, obj any) { observe(obj) },
+		DeleteFunc: lose,
 	}); err != nil {
 		return nil, err
 	}
@@ -171,6 +232,7 @@ func execute(ctx context.Context, c *harness.Cluster, v variant, jobs []job, dir
 		if v.rackConstraint && j.Pods > 1 && j.gpus() <= rackGPUs {
 			j.SameRack = true
 		}
+		j.Movable = v.movable && j.Pods == 1
 		if v.declare > 0 {
 			// One second of margin: the job lasts from when all its pods are
 			// placed, and the deadline from when each of them starts.
@@ -200,8 +262,8 @@ func execute(ctx context.Context, c *harness.Cluster, v variant, jobs []job, dir
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(deleteErrs) > 0 {
-		return nil, errors.Join(deleteErrs...)
+	if len(podErrs) > 0 {
+		return nil, errors.Join(podErrs...)
 	}
 	end := time.Now()
 	account(0, end)
@@ -212,12 +274,14 @@ func summarize(v variant, seed uint64, jobs []job, byName map[string]*tracked, s
 	window := jobs[len(jobs)-1].Arrival
 	windowEnd := start.Add(window)
 	res := &result{Variant: v.name, Seed: seed, Jobs: len(jobs), WaitByTeam: map[string]stats{}, SchedulerCPUSecs: cpu.Seconds()}
-	var offered, useful float64
+	var offered, useful, lost float64
 	var all, small, large []float64
 	teams := map[string][]float64{}
 	var fitting, single, multi, extra int
 	var finished time.Time
 	for _, t := range byName {
+		res.Restarts += t.restarts
+		lost += t.lost
 		offered += float64(t.gpus()) * t.Duration.Seconds()
 		placedAt := t.completed
 		if placedAt.IsZero() {
@@ -265,6 +329,7 @@ func summarize(v variant, seed uint64, jobs []job, byName map[string]*tracked, s
 	capacity := totalGPUs * window.Seconds()
 	res.Load = offered / capacity
 	res.UsefulUtilization, res.Allocated = useful/capacity, allocated/capacity
+	res.Lost = lost / capacity
 	if res.Unfinished == 0 {
 		res.Makespan = finished.Sub(start).Seconds()
 	}
