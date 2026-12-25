@@ -1,5 +1,5 @@
-// Package planner decide en qué racks cabe un gang de GPUs. No depende de
-// Kubernetes: recibe un inventario y devuelve candidatos de forma determinista.
+// Package planner decides in which racks a GPU gang fits. It does not depend on
+// Kubernetes: it takes an inventory and returns candidates deterministically.
 package planner
 
 import (
@@ -14,23 +14,23 @@ type Node struct {
 	Rack     string
 	Free     int64
 	Capacity int64
-	// Feed identifica de qué presupuesto de energía cuelga el nodo; vacío, de
-	// ninguno. Watts son los que ocupan sus pods.
+	// Feed identifies the power budget the node hangs from; empty means none.
+	// Watts is what its pods use.
 	Feed  string
 	Watts int64
 }
 
 type Gang struct {
-	// Requests son las GPUs que pide cada pod pendiente.
+	// Requests is the GPUs that each pending pod asks for.
 	Requests []int64
-	// Min es cuántos de esos pods deben caber para que el gang arranque.
+	// Min is how many of those pods must fit for the gang to start.
 	Min int
-	// WattsPerGPU es lo que consume cada GPU del gang.
+	// WattsPerGPU is what each GPU of the gang draws.
 	WattsPerGPU int64
 }
 
-// gpuOnly quita los pods sin GPU (por ejemplo, un lanzador), que cuentan para
-// Min pero no ocupan hueco.
+// gpuOnly removes the pods without GPUs (a launcher, for example), which count
+// for Min but take no room.
 func (g Gang) gpuOnly() Gang {
 	out := Gang{Min: g.Min, WattsPerGPU: g.WattsPerGPU}
 	for _, r := range g.Requests {
@@ -44,17 +44,17 @@ func (g Gang) gpuOnly() Gang {
 }
 
 type Options struct {
-	// SingleRack obliga a que el gang entero quede en un rack.
+	// SingleRack requires the whole gang to be in one rack.
 	SingleRack bool
-	// Limit acota los candidatos de un solo rack; 0 significa sin límite.
+	// Limit caps the single-rack candidates; 0 means no limit.
 	Limit int
-	// Power son los vatios disponibles en cada Feed. Uno que no aparece no
-	// tiene límite.
+	// Power is the watts available in each Feed. One that is missing has no
+	// limit.
 	Power map[string]int64
 }
 
-// job es lo que hay que colocar: las peticiones y las GPUs que admite la
-// energía de cada Feed.
+// job is what has to be placed: the requests and the GPUs that the power of each
+// Feed allows.
 type job struct {
 	reqs []int64
 	gpus map[string]int64
@@ -85,12 +85,12 @@ type rack struct {
 	slots int
 }
 
-// Candidates devuelve los conjuntos de racks donde cabe el gang, el mejor
-// primero: un solo rack con el menor sobrante y, si ninguno basta, el menor
-// número de racks. Prefiere colocar todos los pods antes que solo Min.
+// Candidates returns the sets of racks where the gang fits, best first: a single
+// rack with the least left over and, if none is enough, the fewest racks. It
+// prefers placing every pod over only Min.
 //
-// Con peticiones iguales la respuesta es exacta. Con peticiones mixtas usa
-// best-fit decreasing, que puede no encontrar un encaje existente.
+// With equal requests the answer is exact. With mixed requests it uses best-fit
+// decreasing, which may miss a fit that exists.
 func Candidates(nodes []Node, gang Gang, opts Options) []Candidate {
 	gang = gang.gpuOnly()
 	for _, reqs := range targets(gang) {
@@ -109,10 +109,11 @@ func Candidates(nodes []Node, gang Gang, opts Options) []Candidate {
 	return nil
 }
 
-// Reserve elige qué nodos vaciar para un gang que hoy no cabe: los que obligan
-// a esperar la liberación de menos GPUs. Devuelve nil si no cabría ni vacío.
-// Vaciar un nodo también libera sus vatios, así que puede incluir nodos que solo
-// hacen falta por la energía. watts es lo que usará el gang de cada Feed.
+// Reserve picks which nodes to empty for a gang that does not fit today: those
+// that require waiting for the fewest GPUs to be freed. It returns nil if the
+// gang would not fit even when empty. Emptying a node also frees its watts, so
+// it can include nodes that are only needed for their power. watts is what the
+// gang will use from each Feed.
 func Reserve(nodes []Node, gang Gang, opts Options) (reserved []string, watts map[string]int64) {
 	gang = gang.gpuOnly()
 	reqs := smallest(gang)
@@ -141,8 +142,8 @@ func Reserve(nodes []Node, gang Gang, opts Options) (reserved []string, watts ma
 	return names(best), watts
 }
 
-// drain toma nodos, los menos ocupados primero, hasta que el gang cabría con
-// ellos vacíos, y después descarta los que sobran.
+// drain takes nodes, least used first, until the gang would fit with them empty,
+// and then drops the ones it does not need.
 func drain(nodes []Node, reqs []int64, wattsPerGPU int64, power map[string]int64) ([]Node, int64) {
 	enough := func(picked []Node) bool {
 		return fits(emptied(picked), newJob(reqs, wattsPerGPU, afterDraining(picked, power)))
@@ -180,7 +181,7 @@ func drain(nodes []Node, reqs []int64, wattsPerGPU int64, power map[string]int64
 	return nil, 0
 }
 
-// afterDraining es la energía disponible cuando los nodos estén vacíos.
+// afterDraining is the power available once the nodes are empty.
 func afterDraining(nodes []Node, power map[string]int64) map[string]int64 {
 	out := maps.Clone(power)
 	for _, n := range nodes {
@@ -219,8 +220,8 @@ func singleRack(racks []rack, j job, limit int) []Candidate {
 	return out
 }
 
-// multiRack añade los racks con más huecos hasta que cabe el gang. El último
-// se cambia por el más ajustado que también sirva, para no romper uno grande.
+// multiRack adds the racks with most room until the gang fits. The last one is
+// swapped for the tightest that also works, to avoid breaking up a large one.
 func multiRack(racks []rack, j job) (Candidate, bool) {
 	order := slices.Clone(racks)
 	slices.SortFunc(order, func(a, b rack) int {
@@ -271,8 +272,8 @@ func group(nodes []Node, j job) []rack {
 	}
 	out := make([]rack, 0, len(byName))
 	for _, r := range byName {
-		// La energía puede admitir menos pods que los huecos del rack. Solo
-		// cuenta si todo el rack cuelga del mismo presupuesto.
+		// Power can allow fewer pods than the rack has room for. It only
+		// counts if the whole rack hangs from the same budget.
 		feed := r.nodes[0].Feed
 		same := !slices.ContainsFunc(r.nodes, func(n Node) bool { return n.Feed != feed })
 		if gpus, limited := j.gpus[feed]; limited && same && len(j.reqs) > 0 {
@@ -284,7 +285,7 @@ func group(nodes []Node, j job) []rack {
 	return out
 }
 
-// slots cuenta cuántos pods del tamaño menor caben en el nodo.
+// slots counts how many pods of the smallest size fit in the node.
 func slots(n Node, reqs []int64) int {
 	if len(reqs) == 0 || n.Free <= 0 {
 		return 0
@@ -297,8 +298,8 @@ func fits(nodes []Node, j job) bool {
 	return ok
 }
 
-// place reparte las peticiones y devuelve las GPUs usadas de cada Feed con
-// límite.
+// place distributes the requests and returns the GPUs used from each Feed with a
+// limit.
 func place(nodes []Node, j job) (map[string]int64, bool) {
 	used := make(map[string]int64, len(j.gpus))
 	free := make([]int64, len(nodes))

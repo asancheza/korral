@@ -15,7 +15,7 @@ type filterState struct {
 	request int64
 	team    *Team
 	used    int64
-	// power es nil si no hay presupuestos de energía.
+	// power is nil if there are no power budgets.
 	power *powerView
 }
 
@@ -30,9 +30,9 @@ func (pl *Plugin) request(pod *v1.Pod) int64 {
 	return q.Value()
 }
 
-// used suma las GPUs del equipo en el snapshot en lugar de llevar un contador:
-// sobrevive a reinicios e incluye los pods asumidos y las víctimas retiradas
-// durante una simulación de preemption.
+// used adds up the team's GPUs in the snapshot instead of keeping a counter: it
+// survives restarts, and includes assumed pods and the victims removed while
+// preemption is simulated.
 func (pl *Plugin) used(team *Team) (int64, error) {
 	nodes, err := pl.handle.SnapshotSharedLister().NodeInfos().List()
 	if err != nil {
@@ -68,7 +68,7 @@ func (pl *Plugin) PreFilter(_ context.Context, state fwk.CycleState, pod *v1.Pod
 	if limit := s.team.GPULimit; limit != nil {
 		if s.request > *limit {
 			return nil, fwk.NewStatus(fwk.UnschedulableAndUnresolvable,
-				fmt.Sprintf("el pod pide %d GPUs y el límite del equipo %s es %d", s.request, s.team.Name, *limit))
+				fmt.Sprintf("the pod asks for %d GPUs and the limit of team %s is %d", s.request, s.team.Name, *limit))
 		}
 		used, err := pl.used(s.team)
 		if err != nil {
@@ -91,8 +91,8 @@ func (pl *Plugin) PreFilter(_ context.Context, state fwk.CycleState, pod *v1.Pod
 
 func (pl *Plugin) PreFilterExtensions() fwk.PreFilterExtensions { return pl }
 
-// AddPod y RemovePod mantienen la cuota y la energía al día mientras la preemption prueba
-// víctimas; sin ellos desalojaría pods sin resolver un bloqueo por cuota.
+// AddPod and RemovePod keep quota and power up to date while preemption tries
+// victims; without them it would evict pods without solving a quota block.
 func (pl *Plugin) AddPod(_ context.Context, state fwk.CycleState, _ *v1.Pod, added fwk.PodInfo, node fwk.NodeInfo) *fwk.Status {
 	return pl.adjust(state, added, node, 1)
 }
@@ -121,10 +121,10 @@ func (pl *Plugin) Filter(_ context.Context, state fwk.CycleState, pod *v1.Pod, n
 		return fwk.AsStatus(err)
 	}
 	if pl.args.Health.failed(node.Node()) {
-		return fwk.NewStatus(fwk.UnschedulableAndUnresolvable, "nodo averiado")
+		return fwk.NewStatus(fwk.UnschedulableAndUnresolvable, "failed node")
 	}
 	if owner, blocked := pl.reservation.blocks(pod, node.Node().Name); blocked {
-		return fwk.NewStatus(fwk.UnschedulableAndUnresolvable, "nodo reservado para "+owner)
+		return fwk.NewStatus(fwk.UnschedulableAndUnresolvable, "node reserved for "+owner)
 	}
 	if limit := s.team.GPULimit; limit != nil && s.used+s.request > *limit {
 		return fwk.NewStatus(fwk.Unschedulable, quotaMessage(s.team, s.used, s.request))
@@ -133,13 +133,13 @@ func (pl *Plugin) Filter(_ context.Context, state fwk.CycleState, pod *v1.Pod, n
 }
 
 func quotaMessage(t *Team, used, request int64) string {
-	return fmt.Sprintf("cuota del equipo %s: %d GPUs en uso + %d pedidas > %d", t.Name, used, request, *t.GPULimit)
+	return fmt.Sprintf("quota of team %s: %d GPUs in use + %d requested > %d", t.Name, used, request, *t.GPULimit)
 }
 
 func readFilterState(state fwk.CycleState) (*filterState, error) {
 	data, err := state.Read(filterStateKey)
 	if err != nil {
-		return nil, fmt.Errorf("falta el estado de %s: %w", Name, err)
+		return nil, fmt.Errorf("missing state of %s: %w", Name, err)
 	}
 	return data.(*filterState), nil
 }

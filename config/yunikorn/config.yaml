@@ -1,7 +1,7 @@
-# Apache YuniKorn: dos equipos con la mitad garantizada y sin tope, nodos
-# ordenados por GPUs para compactar y sin preemption, como el resto de variantes.
-# ${GPUS} y ${CPUS} son la mitad del clúster; las pone el benchmark.
-# ${INTERVAL} es 1s, el valor de fábrica, o 100ms en la variante yunikorn-100ms.
+# Apache YuniKorn: two teams with half guaranteed each and no cap, nodes sorted by
+# GPUs to pack them, and no preemption, like the other variants. ${GPUS} and
+# ${CPUS} are half of the cluster; the benchmark sets them. ${INTERVAL} is 1s, the
+# default, or 100ms in the yunikorn-100ms variant.
 apiVersion: v1
 kind: Namespace
 metadata: {name: yunikorn}

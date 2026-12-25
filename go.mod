@@ -123,7 +123,7 @@ require (
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect
 )
 
-// k8s.io/kubernetes usa staging: hay que fijar cada módulo publicado a la misma versión.
+// k8s.io/kubernetes uses staging: every published module has to be pinned to the same version.
 replace (
 	k8s.io/api => k8s.io/api v0.37.4
 	k8s.io/apiextensions-apiserver => k8s.io/apiextensions-apiserver v0.37.4

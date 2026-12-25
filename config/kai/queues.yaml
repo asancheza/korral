@@ -1,5 +1,5 @@
-# Dos equipos con la mitad garantizada y sin tope: lo que uno no usa se presta.
-# ${GPUS} y ${CPUS} son la mitad del clúster; las pone el benchmark.
+# Two teams with half guaranteed each and no cap: what one does not use is lent.
+# ${GPUS} and ${CPUS} are half of the cluster; the benchmark sets them.
 apiVersion: scheduling.run.ai/v2
 kind: Queue
 metadata: {name: teams}

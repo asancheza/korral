@@ -1,6 +1,6 @@
-# Dos equipos con la mitad del clúster cada uno, que pueden prestarse todo lo
-# que no usen. Sin preemption, como el resto de variantes.
-# El harness sustituye ${GPUS}, ${CPUS} (por equipo) y ${STOP_POLICY}.
+# Two teams with half of the cluster each, which can lend each other all they do
+# not use. No preemption, like the other variants. The harness replaces ${GPUS},
+# ${CPUS} (per team), and ${STOP_POLICY}.
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: Topology
 metadata:

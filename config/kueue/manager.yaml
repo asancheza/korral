@@ -1,4 +1,4 @@
-# Kueue v0.21.2. El harness sustituye webhook.certDir por la ruta absoluta.
+# Kueue v0.21.2. The harness replaces webhook.certDir with the absolute path.
 apiVersion: config.kueue.x-k8s.io/v1beta2
 kind: Configuration
 health:
@@ -11,7 +11,7 @@ webhook:
 leaderElection:
   leaderElect: false
 controller:
-  groupKindConcurrency: # valores de los manifiestos oficiales
+  groupKindConcurrency: # values from the official manifests
     Pod: 5
     Workload.kueue.x-k8s.io: 10
     LocalQueue.kueue.x-k8s.io: 1
@@ -23,12 +23,12 @@ clientConnection:
 internalCertManagement:
   enable: false
 featureGates:
-  VisibilityOnDemand: false # necesita un APIService que aquí no se usa
+  VisibilityOnDemand: false # needs an APIService that is not used here
 managedJobsNamespaceSelector:
   matchExpressions:
     - {key: kubernetes.io/metadata.name, operator: In, values: [research, product]}
 integrations:
   frameworks: [pod]
-# Ordena la admisión por la cuota prestada de cada equipo.
+# Orders admission by how much quota each team has borrowed.
 fairSharing:
   preemptionStrategies: [LessThanOrEqualToFinalShare, LessThanInitialShare]

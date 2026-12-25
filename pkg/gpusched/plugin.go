@@ -1,6 +1,6 @@
-// Package gpusched es un plugin del scheduler framework para clústeres de GPUs:
-// topología de racks, cuotas por equipo, cola justa y reservas contra la
-// inanición de gangs. El gang scheduling y la preemption son los de Kubernetes.
+// Package gpusched is a scheduler framework plugin for GPU clusters: rack
+// topology, per-team quotas, a fair queue, and reservations against gang
+// starvation. Gang scheduling and preemption are Kubernetes' own.
 package gpusched
 
 import (
@@ -22,8 +22,8 @@ import (
 
 const Name = "GPUScheduling"
 
-// No implementa SignPlugin a propósito: el batching reutilizaría resultados
-// entre pods idénticos sin volver a comprobar cuotas ni reservas.
+// It does not implement SignPlugin on purpose: batching would reuse results
+// between identical pods without checking quotas or reservations again.
 type Plugin struct {
 	args        *Args
 	resource    v1.ResourceName
@@ -52,10 +52,11 @@ func New(ctx context.Context, obj runtime.Object, h fwk.Handle) (fwk.Plugin, err
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", Name, err)
 	}
-	// Sin estos gates kube-scheduler arranca igual, pero ignora los placements.
+	// Without these gates kube-scheduler starts anyway, but ignores the
+	// placements.
 	if !utilfeature.DefaultFeatureGate.Enabled(features.GenericWorkload) ||
 		!utilfeature.DefaultFeatureGate.Enabled(features.TopologyAwareWorkloadScheduling) {
-		return nil, fmt.Errorf("%s necesita --feature-gates=GenericWorkload=true,TopologyAwareWorkloadScheduling=true", Name)
+		return nil, fmt.Errorf("%s needs --feature-gates=GenericWorkload=true,TopologyAwareWorkloadScheduling=true", Name)
 	}
 	pl := newPlugin(args, h, klog.FromContext(ctx).WithName(Name))
 
@@ -67,7 +68,7 @@ func New(ctx context.Context, obj runtime.Object, h fwk.Handle) (fwk.Plugin, err
 				if podutil.IsPodTerminal(pod) && !podutil.IsPodTerminal(old.(*v1.Pod)) {
 					pl.wakeRecovered()
 				}
-				// El evento puede llegar antes que PostBind.
+				// The event can arrive before PostBind.
 				pl.queue.admitted(podKey(pod))
 				pl.queue.forget(podKey(pod))
 			}
@@ -129,14 +130,14 @@ func (pl *Plugin) team(namespace string) *Team {
 	return &Team{Name: namespace, Weight: 1}
 }
 
-// EventsToRegister indica qué puede desbloquear a un pod rechazado por este
-// plugin. Al terminar una reserva los pods se activan directamente.
+// EventsToRegister says what can unblock a pod rejected by this plugin. When a
+// reservation ends the pods are activated directly.
 func (pl *Plugin) EventsToRegister(context.Context) ([]fwk.ClusterEventWithHint, error) {
 	return []fwk.ClusterEventWithHint{{
 		Event: fwk.ClusterEvent{Resource: fwk.AssignedPod, ActionType: fwk.Delete},
 		QueueingHintFn: func(_ klog.Logger, pod *v1.Pod, old, _ any) (fwk.QueueingHint, error) {
 			gone, ok := deleted[*v1.Pod](old)
-			// La energía de un rack la comparten todos los equipos.
+			// Every team shares the power of a rack.
 			if !ok || pl.args.Power.enabled() || pl.team(gone.Namespace).Name == pl.team(pod.Namespace).Name {
 				return fwk.Queue, nil
 			}
@@ -147,8 +148,8 @@ func (pl *Plugin) EventsToRegister(context.Context) ([]fwk.ClusterEventWithHint,
 	}}, nil
 }
 
-// PostBind es el único punto que solo se ejecuta con decisiones reales: Reserve
-// también corre en las simulaciones de placements y de preemption.
+// PostBind is the only extension point that runs only for real decisions:
+// Reserve also runs when simulating placements and preemption.
 func (pl *Plugin) PostBind(_ context.Context, _ fwk.CycleState, pod *v1.Pod, node string) {
 	key := entityKey(pod)
 	pl.queue.admitted(key)

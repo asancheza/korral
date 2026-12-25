@@ -16,8 +16,8 @@ var (
 	kaiBindRequests = schema.GroupVersionResource{Group: "scheduling.run.ai", Version: "v1alpha2", Resource: "bindrequests"}
 )
 
-// StartKAI arranca KAI sin su operador ni sus webhooks: scheduler, binder y los
-// controladores de PodGroup y de colas.
+// StartKAI starts KAI without its operator or webhooks: scheduler, binder, and
+// the PodGroup and queue controllers.
 func (c *Cluster) StartKAI(ctx context.Context, root, dir string) (*Scheduler, error) {
 	c.System = KAI
 	s, err := newScheduler(dir)
@@ -54,7 +54,8 @@ func (c *Cluster) StartKAI(ctx context.Context, root, dir string) (*Scheduler, e
 	return s, nil
 }
 
-// exportKubeconfig lo pasa por el entorno a los sistemas que no tienen opción.
+// exportKubeconfig passes it through the environment to systems that have no
+// flag for it.
 func (c *Cluster) exportKubeconfig() error {
 	path, err := filepath.Abs(c.Kubeconfig)
 	if err != nil {

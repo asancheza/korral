@@ -16,13 +16,13 @@ import (
 	"gpu-scheduler/internal/harness"
 )
 
-// Comprueban que los otros sistemas hacen lo que el benchmark les atribuye. Se
-// saltan si no se han instalado con hack/compare.sh.
+// They check that the other systems do what the benchmark says they do. They are
+// skipped unless installed with hack/compare.sh.
 func onEach(t *testing.T, racks, perRack int, test func(e *env)) {
 	for _, system := range []harness.System{harness.Kueue, harness.Volcano, harness.KAI, harness.YuniKorn} {
 		t.Run(string(system), func(t *testing.T) {
 			if _, err := os.Stat(root + "bin/yunikorn"); err != nil {
-				t.Skip("falta hack/compare.sh build")
+				t.Skip("run hack/compare.sh build first")
 			}
 			c, err := harness.Connect(root + ".kwok/kubeconfig")
 			if err != nil {
@@ -46,7 +46,7 @@ func onEach(t *testing.T, racks, perRack int, test func(e *env)) {
 			e.must(err)
 			t.Cleanup(func() {
 				if !e.sched.Alive() {
-					t.Error("un proceso terminó solo")
+					t.Error("a process exited on its own")
 				}
 				e.sched.Stop()
 				if t.Failed() {
@@ -62,91 +62,91 @@ func onEach(t *testing.T, racks, perRack int, test func(e *env)) {
 	}
 }
 
-func TestExternosGangTodoONada(t *testing.T) {
+func TestExternalGangAllOrNothing(t *testing.T) {
 	onEach(t, 1, 2, func(e *env) {
-		e.create(gang("ocupa", 1, 8))
-		e.placed("research", "ocupa", 1)
-		e.create(gang("grande", 2, 8))
-		e.never("gang colocado a medias", 5*time.Second, func() bool { return len(e.nodes("research", "grande")) > 0 })
-		e.must(e.DeleteJob(e.ctx, "research", "ocupa"))
+		e.create(gang("occupy", 1, 8))
+		e.placed("research", "occupy", 1)
+		e.create(gang("large", 2, 8))
+		e.never("partially placed gang", 5*time.Second, func() bool { return len(e.nodes("research", "large")) > 0 })
+		e.must(e.DeleteJob(e.ctx, "research", "occupy"))
 		freed := time.Now()
-		e.placed("research", "grande", 2)
-		e.Logf("colocado %.1fs después de liberarse el sitio", time.Since(freed).Seconds())
-		// Un gang también tiene que devolver lo que ocupa.
-		e.must(e.DeleteJob(e.ctx, "research", "grande"))
+		e.placed("research", "large", 2)
+		e.Logf("placed %.1fs after the room was freed", time.Since(freed).Seconds())
+		// A gang also has to give back what it uses.
+		e.must(e.DeleteJob(e.ctx, "research", "large"))
 		freed = time.Now()
-		e.create(gang("otro", 2, 8))
-		e.placed("research", "otro", 2)
-		e.Logf("gang relevado en %.1fs", time.Since(freed).Seconds())
+		e.create(gang("other", 2, 8))
+		e.placed("research", "other", 2)
+		e.Logf("gang replaced in %.1fs", time.Since(freed).Seconds())
 	})
 }
 
-func TestExternosTopologiaObligatoria(t *testing.T) {
+func TestExternalRequiredTopology(t *testing.T) {
 	onEach(t, 2, 2, func(e *env) {
 		if e.System == harness.YuniKorn {
-			e.Skip("YuniKorn no tiene topología de gangs")
+			e.Skip("YuniKorn has no gang topology")
 		}
 		e.create(gang("x", 1, 8))
 		e.placed("research", "x", 1)
-		required := gang("dos-racks", 3, 8)
+		required := gang("two-racks", 3, 8)
 		required.SameRack = true
 		e.create(required)
-		e.never("gang repartido con topología obligatoria", 5*time.Second, func() bool { return len(e.nodes("research", "dos-racks")) > 0 })
-		fits := gang("un-rack", 2, 8)
+		e.never("gang spread despite required topology", 5*time.Second, func() bool { return len(e.nodes("research", "two-racks")) > 0 })
+		fits := gang("one-rack", 2, 8)
 		fits.SameRack = true
 		e.create(fits)
-		e.placed("research", "un-rack", 2)
-		if r := racks(e.nodes("research", "un-rack")); len(r) != 1 {
-			e.Errorf("repartido en %v", r)
+		e.placed("research", "one-rack", 2)
+		if r := racks(e.nodes("research", "one-rack")); len(r) != 1 {
+			e.Errorf("spread over %v", r)
 		}
 	})
 }
 
-// La preferencia se registra sin exigirla: el modo soft de Volcano no elige un
-// rack para todo el gang, solo puntúa nodos.
-func TestExternosTopologiaPreferida(t *testing.T) {
+// The preference is logged but not required: Volcano's soft mode does not pick a
+// rack for the whole gang, it only scores nodes.
+func TestExternalPreferredTopology(t *testing.T) {
 	onEach(t, 4, 4, func(e *env) {
-		// Deja 4, 3, 2 y 1 nodos libres por rack.
+		// Leaves 4, 3, 2, and 1 free nodes per rack.
 		for rack := range 4 {
 			for i := range rack {
 				e.must(e.occupy(harness.NodeName(rack, i)))
 			}
 		}
-		e.create(gang("cabe", 3, 8))
-		e.placed("research", "cabe", 3)
-		e.Logf("gang de 3 nodos: racks %v", racks(e.nodes("research", "cabe")))
-		e.create(gang("no-cabe", 7, 8))
-		e.placed("research", "no-cabe", 7)
+		e.create(gang("fits", 3, 8))
+		e.placed("research", "fits", 3)
+		e.Logf("gang of 3 nodes: racks %v", racks(e.nodes("research", "fits")))
+		e.create(gang("no-fit", 7, 8))
+		e.placed("research", "no-fit", 7)
 	})
 }
 
-func TestExternosColas(t *testing.T) {
+func TestExternalQueues(t *testing.T) {
 	onEach(t, 1, 4, func(e *env) {
 		for i := range 12 {
 			e.create(gang(fmt.Sprintf("r%02d", i), 1, 8))
 		}
-		e.eventually("research ocupa todo", func() bool { return e.running("research") == 4 })
+		e.eventually("research takes everything", func() bool { return e.running("research") == 4 })
 		for i := range 4 {
 			e.create(in(gang(fmt.Sprintf("p%02d", i), 1, 8), "product"))
 		}
-		time.Sleep(5 * time.Second) // YuniKorn tarda unos 2 s en aceptar un trabajo.
+		time.Sleep(5 * time.Second) // YuniKorn takes about 2 s to accept a job.
 		for i := range 12 {
 			if name := fmt.Sprintf("r%02d", i); len(e.nodes("research", name)) > 0 {
 				e.must(e.DeleteJob(e.ctx, "research", name))
 			}
 		}
-		e.eventually("el relevo ocupa todo", func() bool { return e.running("research")+e.running("product") == 4 })
+		e.eventually("the next jobs take everything", func() bool { return e.running("research")+e.running("product") == 4 })
 		if n := e.running("product"); n != 2 {
-			e.Errorf("product tiene %d nodos de 4; se esperaba el reparto 2-2", n)
+			e.Errorf("product has %d nodes out of 4; want a 2-2 split", n)
 		}
 	})
 }
 
-// occupy llena un nodo con un pod ajeno a las colas.
+// occupy fills a node with a pod that belongs to no queue.
 func (e *env) occupy(node string) error {
 	gpus := v1.ResourceList{harness.GPU: resource.MustParse("8")}
 	_, err := e.CoreV1().Pods("research").Create(e.ctx, &v1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "ocupa-" + node},
+		ObjectMeta: metav1.ObjectMeta{Name: "occupy-" + node},
 		Spec: v1.PodSpec{NodeName: node, Containers: []v1.Container{{
 			Name: "c", Image: "fake", Resources: v1.ResourceRequirements{Requests: gpus, Limits: gpus},
 		}}},

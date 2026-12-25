@@ -22,19 +22,19 @@ import (
 
 func TestParseArgs(t *testing.T) {
 	for name, tc := range map[string]struct{ raw, err string }{
-		"válidos":              {`{"teams":[{"name":"a","namespaces":["x"],"gpuLimit":0}]}`, ""},
-		"campo mal escrito":    {`{"teams":[{"name":"a","namespaces":["x"],"gpulimits":8}]}`, "unknown field"},
-		"namespace repetido":   {`{"teams":[{"name":"a","namespaces":["x"]},{"name":"b","namespaces":["x"]}]}`, "más de un equipo"},
-		"peso negativo":        {`{"teams":[{"name":"a","namespaces":["x"],"weight":-1}]}`, "weight"},
-		"reserva sin duración": {`{"reserveAfter":"1m","reservationTTL":"0s"}`, "reservationTTL"},
-		"salud a medias":       {`{"health":{"avoidSuspectFrom":8}}`, ""},
-		"energía sin vatios":   {`{"power":{"rackWatts":1000}}`, "wattsPerGPU"},
-		"salud sin valor":      {`{"health":{"failedValue":""}}`, "failedValue"},
+		"valid":                          {`{"teams":[{"name":"a","namespaces":["x"],"gpuLimit":0}]}`, ""},
+		"misspelled field":               {`{"teams":[{"name":"a","namespaces":["x"],"gpulimits":8}]}`, "unknown field"},
+		"repeated namespace":             {`{"teams":[{"name":"a","namespaces":["x"]},{"name":"b","namespaces":["x"]}]}`, "more than one team"},
+		"negative weight":                {`{"teams":[{"name":"a","namespaces":["x"],"weight":-1}]}`, "weight"},
+		"reservation without a duration": {`{"reserveAfter":"1m","reservationTTL":"0s"}`, "reservationTTL"},
+		"half-configured health":         {`{"health":{"avoidSuspectFrom":8}}`, ""},
+		"power without watts":            {`{"power":{"rackWatts":1000}}`, "wattsPerGPU"},
+		"health without a value":         {`{"health":{"failedValue":""}}`, "failedValue"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := parseArgs(&runtime.Unknown{Raw: []byte(tc.raw)})
 			if (err == nil) != (tc.err == "") || err != nil && !strings.Contains(err.Error(), tc.err) {
-				t.Errorf("error %v, se esperaba %q", err, tc.err)
+				t.Errorf("error %v, want %q", err, tc.err)
 			}
 		})
 	}
@@ -45,9 +45,9 @@ func tag(q *fairQueue, key string, team *Team, gpus int64) float64 {
 	return start
 }
 
-// Un equipo que encola mucho de golpe no retrasa al que llega después, y con
-// peso doble recibe el doble.
-func TestFairQueueReparto(t *testing.T) {
+// A team that queues a lot at once does not delay the one that arrives later,
+// and with twice the weight it gets twice as much.
+func TestFairQueueSharing(t *testing.T) {
 	q := newFairQueue()
 	type item struct {
 		team *Team
@@ -68,11 +68,11 @@ func TestFairQueueReparto(t *testing.T) {
 		}
 	}
 	if n != 10 {
-		t.Errorf("heavy ocupa %d de los 15 primeros, se esperaban 10", n)
+		t.Errorf("heavy takes %d of the first 15, want 10", n)
 	}
 }
 
-func TestFairQueueEtiqueta(t *testing.T) {
+func TestFairQueueTag(t *testing.T) {
 	q := newFairQueue()
 	a, b := &Team{Name: "a", Weight: 1}, &Team{Name: "b", Weight: 1}
 	first := tag(q, "a0", a, 8)
@@ -80,27 +80,27 @@ func TestFairQueueEtiqueta(t *testing.T) {
 		tag(q, fmt.Sprint("a", i), a, 8)
 	}
 	if tag(q, "a0", a, 8) != first {
-		t.Error("la etiqueta cambió al consultarla otra vez")
+		t.Error("the tag changed when asked again")
 	}
-	// Admitir fuera de orden no adelanta el tiempo virtual: b llega cuando a ha
-	// recibido 16 GPUs y le toca justo después, no detrás de a9.
+	// Admitting out of order does not advance virtual time: b arrives when a
+	// has received 16 GPUs, and goes right after that, not behind a9.
 	q.admitted("a9")
 	q.admitted("a5")
 	q.admitted("a5")
 	if got := tag(q, "b1", b, 8); got != 16 {
-		t.Errorf("etiqueta de b = %v, se esperaba 16", got)
+		t.Errorf("tag of b = %v, want 16", got)
 	}
 }
 
-// Un equipo inactivo no acumula crédito, y un trabajo borrado sin entrar no
-// deja al equipo contado como activo.
-func TestFairQueueColaVacia(t *testing.T) {
+// An idle team does not build up credit, and a job deleted before entering does
+// not leave its team counted as active.
+func TestFairQueueEmptyQueue(t *testing.T) {
 	q := newFairQueue()
 	a, b := &Team{Name: "a", Weight: 1}, &Team{Name: "b", Weight: 1}
 	tag(q, "a1", a, 100)
 	q.forget("a1")
 	if x, y := tag(q, "a2", a, 8), tag(q, "b1", b, 8); x != y {
-		t.Errorf("etiquetas %v y %v, deberían empatar tras vaciarse la cola", x, y)
+		t.Errorf("tags %v and %v should be equal after the queue empties", x, y)
 	}
 }
 
@@ -111,7 +111,7 @@ func testPod(name string, prio int32) *v1.Pod {
 	}
 }
 
-func TestReservas(t *testing.T) {
+func TestReservations(t *testing.T) {
 	var woken []string
 	r := newReservations(time.Hour, klog.Background(), func(pods map[string]*v1.Pod) {
 		for _, p := range pods {
@@ -120,36 +120,36 @@ func TestReservas(t *testing.T) {
 	})
 	r.reserve("gang/ns/g", "t", 5, []string{"n1"}, nil, time.Time{})
 
-	if _, blocked := r.blocks(testPod("igual", 5), "n1"); !blocked {
-		t.Error("un pod de igual prioridad debe respetar la reserva")
+	if _, blocked := r.blocks(testPod("equal", 5), "n1"); !blocked {
+		t.Error("a pod of equal priority must respect the reservation")
 	}
-	if _, blocked := r.blocks(testPod("alto", 6), "n1"); blocked {
-		t.Error("un pod de mayor prioridad debe ignorarla")
+	if _, blocked := r.blocks(testPod("tall", 6), "n1"); blocked {
+		t.Error("a pod of higher priority must ignore it")
 	}
-	if _, blocked := r.blocks(testPod("otro-nodo", 5), "n2"); blocked {
-		t.Error("n2 no está reservado")
+	if _, blocked := r.blocks(testPod("other-node", 5), "n2"); blocked {
+		t.Error("n2 is not reserved")
 	}
 	group := "g"
-	own := testPod("propio", 5)
+	own := testPod("own", 5)
 	own.Spec.SchedulingGroup = &v1.PodSchedulingGroup{PodGroupName: &group}
 	if _, blocked := r.blocks(own, "n1"); blocked {
-		t.Error("el dueño no puede quedar bloqueado")
+		t.Error("the owner cannot be blocked")
 	}
-	if r.canReserve("gang/ns/otro", 5) || !r.canReserve("gang/ns/otro", 6) {
-		t.Error("solo una prioridad mayor puede sustituir la reserva")
+	if r.canReserve("gang/ns/other", 5) || !r.canReserve("gang/ns/other", 6) {
+		t.Error("only a higher priority can replace the reservation")
 	}
 
 	r.expire("gang/ns/g")
-	if !slices.Equal(woken, []string{"igual"}) {
-		t.Errorf("despertados %v, se esperaba solo el pod bloqueado", woken)
+	if !slices.Equal(woken, []string{"equal"}) {
+		t.Errorf("woke %v, want only the blocked pod", woken)
 	}
-	if r.canReserve("gang/ns/g", 5) || !r.canReserve("gang/ns/otro", 5) {
-		t.Error("tras caducar, el gang cede el turno a otros")
+	if r.canReserve("gang/ns/g", 5) || !r.canReserve("gang/ns/other", 5) {
+		t.Error("after expiring, the gang lets others go first")
 	}
 }
 
-// Con escala lineal, un rack con 0 GPUs sobrantes y otro con 48 sacarían la
-// misma nota en cuanto hubiera un candidato de varios racks.
+// With a linear scale, a rack with 0 GPUs left over and one with 48 would get
+// the same score as soon as there was a candidate with several racks.
 func TestNormalizePlacementScore(t *testing.T) {
 	scores := []fwk.PlacementScore{{Score: 8_000_010}, {Score: 1_000_048}, {Score: 1_000_000}, {Score: 1_000_048}}
 	if s := (&Plugin{}).NormalizePlacementScore(t.Context(), nil, nil, scores); !s.IsSuccess() {
@@ -157,7 +157,7 @@ func TestNormalizePlacementScore(t *testing.T) {
 	}
 	best, mid, worst := scores[2].Score, scores[1].Score, scores[0].Score
 	if best != fwk.MaxScore || mid >= best || worst >= mid || worst < 0 || scores[3].Score != mid {
-		t.Errorf("notas %v", scores)
+		t.Errorf("scores %v", scores)
 	}
 }
 
@@ -175,42 +175,43 @@ func TestBackfill(t *testing.T) {
 	r.reserve("gang/ns/g", "t", 5, []string{"n1"}, nil, clock.Add(60*time.Second))
 	enters := func(p *v1.Pod) bool { _, blocked := r.blocks(p, "n1"); return !blocked }
 
-	if !enters(deadline(testPod("justo", 5), 50, 10)) {
-		t.Error("un trabajo que acaba a tiempo debe entrar")
+	if !enters(deadline(testPod("tight", 5), 50, 10)) {
+		t.Error("a job that ends in time must enter")
 	}
-	if enters(deadline(testPod("gracia", 5), 60, 10)) {
-		t.Error("el margen de terminación también retrasa al gang")
+	if enters(deadline(testPod("grace", 5), 60, 10)) {
+		t.Error("the termination grace period also delays the gang")
 	}
-	if enters(testPod("sin-duración", 5)) {
-		t.Error("sin duración declarada no hay backfill")
+	if enters(testPod("no-duration", 5)) {
+		t.Error("no backfill without a declared duration")
 	}
 
-	// Un trabajo que se alarga no aplaza la reserva; uno que acaba antes la adelanta.
+	// A job that overruns does not postpone the reservation; one that ends
+	// early brings it forward.
 	r.refresh(func(string, sets.Set[string]) time.Time { return clock.Add(90 * time.Second) })
-	if enters(deadline(testPod("tras-alargarse", 5), 70, 0)) {
-		t.Error("la hora prevista no puede retrasarse")
+	if enters(deadline(testPod("after-overrun", 5), 70, 0)) {
+		t.Error("the expected time cannot be postponed")
 	}
 	r.refresh(func(string, sets.Set[string]) time.Time { return clock.Add(30 * time.Second) })
-	if enters(deadline(testPod("tras-adelantarse", 5), 40, 0)) || !enters(deadline(testPod("corto", 5), 20, 0)) {
-		t.Error("al adelantarse la hora solo entran los que acaban antes de la nueva")
+	if enters(deadline(testPod("after-early", 5), 40, 0)) || !enters(deadline(testPod("short", 5), 20, 0)) {
+		t.Error("once the time is brought forward, only jobs that end before the new one enter")
 	}
 	clock = clock.Add(31 * time.Second)
-	if enters(deadline(testPod("tarde", 5), 1, 0)) {
-		t.Error("pasada la hora prevista no hay backfill")
+	if enters(deadline(testPod("late", 5), 1, 0)) {
+		t.Error("no backfill after the expected time")
 	}
 }
 
 func TestLongestPod(t *testing.T) {
-	short, long, none := deadline(testPod("corto", 0), 10, 0), deadline(testPod("largo", 0), 20, 0), testPod("sin", 0)
+	short, long, none := deadline(testPod("short", 0), 10, 0), deadline(testPod("long", 0), 20, 0), testPod("none", 0)
 	if got := longestPod([]*v1.Pod{short, long}); got != long {
-		t.Errorf("elegido %s", got.Name)
+		t.Errorf("chose %s", got.Name)
 	}
 	if got := longestPod([]*v1.Pod{short, none, long}); got != none {
-		t.Errorf("elegido %s: basta un pod sin duración para no hacer backfill", got.Name)
+		t.Errorf("chose %s: one pod without a duration is enough to rule out backfill", got.Name)
 	}
 }
 
-func TestMetricasDeTrabajos(t *testing.T) {
+func TestJobMetrics(t *testing.T) {
 	registerMetrics()
 	clock := time.Now()
 	now = func() time.Time { return clock }
@@ -218,11 +219,11 @@ func TestMetricasDeTrabajos(t *testing.T) {
 	exists, gone := func() bool { return true }, func() bool { return false }
 
 	jobs := newJobTracker()
-	g := trackedJob{team: "metricas", created: clock.Add(-3 * time.Second), min: 3}
+	g := trackedJob{team: "metrics", created: clock.Add(-3 * time.Second), min: 3}
 	jobs.attempt("gang/ns/g", g, reasonQuota, exists)
 	jobs.attempt("gang/ns/g", g, reasonGPUs, exists)
-	jobs.attempt("gang/ns/borrado", g, reasonGPUs, gone)
-	jobs.attempt("pod/1", trackedJob{team: "metricas"}, reasonGPUs, exists)
+	jobs.attempt("gang/ns/deleted", g, reasonGPUs, gone)
+	jobs.attempt("pod/1", trackedJob{team: "metrics"}, reasonGPUs, exists)
 	jobs.forget("pod/1")
 	expect := func(when, want string, names ...string) {
 		t.Helper()
@@ -230,15 +231,15 @@ func TestMetricasDeTrabajos(t *testing.T) {
 			t.Errorf("%s: %v", when, err)
 		}
 	}
-	expect("esperando", `
+	expect("waiting", `
 # HELP korral_waiting_jobs [ALPHA] GPU jobs tried and not placed yet, by what blocked the last attempt.
 # TYPE korral_waiting_jobs gauge
-korral_waiting_jobs{reason="gpus",team="metricas"} 1
-korral_waiting_jobs{reason="quota",team="metricas"} 0
+korral_waiting_jobs{reason="gpus",team="metrics"} 1
+korral_waiting_jobs{reason="quota",team="metrics"} 0
 `, "korral_waiting_jobs")
 
-	// El lanzador sin GPU no cuenta como arranque ni como rack, y un cuarto pod
-	// no vuelve a contar el gang.
+	// The launcher without GPUs counts neither as a start nor as a rack, and a
+	// fourth pod does not count the gang again.
 	jobs.bound("gang/ns/g", "", true)
 	for _, rack := range []string{"r1", "r2", "r3"} {
 		jobs.bound("gang/ns/g", rack, true)
@@ -247,12 +248,12 @@ korral_waiting_jobs{reason="quota",team="metricas"} 0
 		name string
 		sum  float64
 	}{{"korral_job_wait_seconds", 3}, {"korral_gang_racks", 2}} {
-		h, err := testutil.GetHistogramVecFromGatherer(legacyregistry.DefaultGatherer, m.name, map[string]string{"team": "metricas"})
+		h, err := testutil.GetHistogramVecFromGatherer(legacyregistry.DefaultGatherer, m.name, map[string]string{"team": "metrics"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if h.GetAggregatedSampleCount() != 1 || h.GetAggregatedSampleSum() != m.sum {
-			t.Errorf("%s: %d muestras que suman %v, se esperaba una de %v", m.name, h.GetAggregatedSampleCount(), h.GetAggregatedSampleSum(), m.sum)
+			t.Errorf("%s: %d samples adding up to %v, want one of %v", m.name, h.GetAggregatedSampleCount(), h.GetAggregatedSampleSum(), m.sum)
 		}
 	}
 }
@@ -261,46 +262,46 @@ func TestGangReason(t *testing.T) {
 	nodes := []planner.Node{{Name: "a", Rack: "r1", Free: 8, Capacity: 8}, {Name: "b", Rack: "r2", Free: 8, Capacity: 8}}
 	two := planner.Gang{Requests: []int64{8, 8}, Min: 2}
 	if got := gangReason(nodes, two, planner.Options{}); got != reasonReservation {
-		t.Errorf("cabe sin contar la reserva: %s", got)
+		t.Errorf("it fits without the reservation: %s", got)
 	}
 	if got := gangReason(nodes, two, planner.Options{SingleRack: true}); got != reasonRack {
-		t.Errorf("solo falla por exigir un rack: %s", got)
+		t.Errorf("it only fails because it requires one rack: %s", got)
 	}
 	if got := gangReason(nodes[:1], two, planner.Options{SingleRack: true}); got != reasonGPUs {
-		t.Errorf("no hay GPUs: %s", got)
+		t.Errorf("there are no GPUs: %s", got)
 	}
 	for i := range nodes {
 		nodes[i].Feed = nodes[i].Rack
 	}
 	two.WattsPerGPU = 1000
 	if got := gangReason(nodes, two, planner.Options{Power: map[string]int64{"r1": 100}}); got != reasonPower {
-		t.Errorf("solo falla por energía: %s", got)
+		t.Errorf("it only fails because of power: %s", got)
 	}
 }
 
-func TestSalud(t *testing.T) {
+func TestHealth(t *testing.T) {
 	args, err := parseArgs(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := args.Health
 	if h.RecoveredPriority {
-		t.Error("la prioridad por avería debe venir desactivada")
+		t.Error("priority after a failure must be off by default")
 	}
 	node := func(value string) *v1.Node {
 		return &v1.Node{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"gpumend.io/health": value}}}
 	}
 	if !h.failed(node("failed")) || !h.suspect(node("suspect")) {
-		t.Error("no reconoce las etiquetas del contrato")
+		t.Error("does not recognize the labels of the contract")
 	}
-	for _, n := range []*v1.Node{{}, node("healthy"), node("otro")} {
+	for _, n := range []*v1.Node{{}, node("healthy"), node("other")} {
 		if h.failed(n) || h.suspect(n) {
-			t.Errorf("%v debe contar como sano", n.Labels)
+			t.Errorf("%v must count as healthy", n.Labels)
 		}
 	}
 	h.Label = ""
 	if h.failed(&v1.Node{}) || h.suspect(&v1.Node{}) || h.avoids(1000) {
-		t.Error("sin etiqueta configurada no debe actuar")
+		t.Error("without a configured label it must do nothing")
 	}
 }
 
@@ -308,11 +309,11 @@ func TestRecoveredAt(t *testing.T) {
 	for value, want := range map[string]bool{
 		time.Now().Add(-time.Hour).Format(time.RFC3339): true,
 		time.Now().Add(time.Hour).Format(time.RFC3339):  false,
-		"ayer": false,
-		"":     false,
+		"yesterday": false,
+		"":          false,
 	} {
 		if got := recoveredAt(value); got != want {
-			t.Errorf("%q: %v, se esperaba %v", value, got, want)
+			t.Errorf("%q: %v, want %v", value, got, want)
 		}
 	}
 }
@@ -323,20 +324,20 @@ func TestPowerPerGPU(t *testing.T) {
 		pod := testPod("p", 0)
 		pod.Annotations = map[string]string{"w": value}
 		if got := p.perGPU(pod); got != want {
-			t.Errorf("%q: %d W, se esperaban %d", value, got, want)
+			t.Errorf("%q: %d W, want %d", value, got, want)
 		}
 	}
 	if w, ok := p.budget("r1"); w != 0 || !ok {
-		t.Error("un cero explícito cierra el rack")
+		t.Error("an explicit zero closes the rack")
 	}
 	if _, ok := p.budget(""); ok {
-		t.Error("un nodo sin rack no tiene límite")
+		t.Error("a node without a rack has no limit")
 	}
 }
 
-// El gang reserva n1 (8 kW en uso, que se liberarán) y necesitará 8 kW de un
-// rack de 12: fuera de sus nodos solo pueden usarse 4.
-func TestPowerReservada(t *testing.T) {
+// The gang reserves n1 (8 kW in use, to be freed) and will need 8 kW from a 12
+// kW rack: outside its nodes only 4 can be used.
+func TestReservedPower(t *testing.T) {
 	r := newReservations(time.Hour, klog.Background(), func(map[string]*v1.Pod) {})
 	r.reserve("gang/ns/g", "t", 5, []string{"n1"}, map[string]int64{"r1": 8000}, time.Time{})
 	node := func(name string) *v1.Node { return &v1.Node{ObjectMeta: metav1.ObjectMeta{Name: name}} }
@@ -346,19 +347,19 @@ func TestPowerReservada(t *testing.T) {
 		v.add(node("n1"), "r1", 8000)
 		return v
 	}
-	v := view(testPod("otro", 5))
+	v := view(testPod("other", 5))
 	if free, unheld := v.left(12_000, "r1"); free != 4000 || unheld != 4000 {
-		t.Errorf("libres %d y sin retener %d, se esperaban 4000", free, unheld)
+		t.Errorf("%d free and %d not held, want 4000", free, unheld)
 	}
 	c := v.clone()
 	c.add(node("n1"), "r1", -8000)
 	if free, unheld := c.left(12_000, "r1"); free != 12_000 || unheld != 4000 {
-		t.Errorf("libres %d y sin retener %d: lo que suelta n1 es para el gang", free, unheld)
+		t.Errorf("%d free and %d not held: what n1 frees is for the gang", free, unheld)
 	}
 	if v.total["r1"] != 8000 {
-		t.Error("el clon comparte estado")
+		t.Error("the clone shares state")
 	}
-	if _, unheld := view(testPod("alto", 6)).left(12_000, "r1"); unheld != 4000 {
-		t.Errorf("un pod de mayor prioridad no respeta la reserva: %d", unheld)
+	if _, unheld := view(testPod("tall", 6)).left(12_000, "r1"); unheld != 4000 {
+		t.Errorf("a pod of higher priority does not respect the reservation: %d", unheld)
 	}
 }

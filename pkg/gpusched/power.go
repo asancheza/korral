@@ -10,16 +10,16 @@ import (
 	fwk "k8s.io/kube-scheduler/framework"
 )
 
-// Power limita los vatios por rack. Es un presupuesto de lo declarado, no una
-// medida: nadie comprueba lo que consume de verdad cada pod.
+// Power limits the watts per rack. It is a budget of what is declared, not a
+// measurement: nobody checks what each pod really draws.
 type Power struct {
-	// WattsPerGPU es lo que se cuenta por GPU si el pod no dice otra cosa.
+	// WattsPerGPU is what counts per GPU unless the pod says otherwise.
 	WattsPerGPU int64 `json:"wattsPerGPU"`
-	// RackWatts es el presupuesto de cada rack; cero significa sin límite.
+	// RackWatts is the budget of each rack; zero means no limit.
 	RackWatts int64 `json:"rackWatts"`
-	// Racks cambia el presupuesto de racks concretos.
+	// Racks changes the budget of specific racks.
 	Racks map[string]int64 `json:"racks"`
-	// Annotation es la anotación de pod con sus vatios por GPU.
+	// Annotation is the pod annotation with its watts per GPU.
 	Annotation string `json:"annotation"`
 }
 
@@ -27,15 +27,15 @@ func (p Power) enabled() bool { return p.RackWatts > 0 || len(p.Racks) > 0 }
 
 func (p Power) validate() error {
 	if p.RackWatts < 0 || p.WattsPerGPU < 0 {
-		return fmt.Errorf("power: rackWatts y wattsPerGPU no pueden ser negativos")
+		return fmt.Errorf("power: rackWatts and wattsPerGPU cannot be negative")
 	}
 	for rack, watts := range p.Racks {
 		if watts < 0 {
-			return fmt.Errorf("power.racks[%s] no puede ser negativo", rack)
+			return fmt.Errorf("power.racks[%s] cannot be negative", rack)
 		}
 	}
 	if p.enabled() && p.WattsPerGPU == 0 {
-		return fmt.Errorf("power.wattsPerGPU es obligatorio si hay presupuesto")
+		return fmt.Errorf("power.wattsPerGPU is required when there is a budget")
 	}
 	return nil
 }
@@ -50,8 +50,8 @@ func (p Power) budget(rack string) (int64, bool) {
 	return p.RackWatts, p.RackWatts > 0
 }
 
-// perGPU son los vatios por GPU del pod. Una anotación que no sea un entero
-// positivo no cuenta.
+// perGPU is the pod's watts per GPU. An annotation that is not a positive
+// integer does not count.
 func (p Power) perGPU(pod *v1.Pod) int64 {
 	if w, err := strconv.ParseInt(pod.Annotations[p.Annotation], 10, 64); err == nil && w > 0 {
 		return w
@@ -59,9 +59,9 @@ func (p Power) perGPU(pod *v1.Pod) int64 {
 	return p.WattsPerGPU
 }
 
-// powerView son los vatios de cada rack vistos por un pod. Con una reserva que
-// el pod debe respetar, lo que hay fuera de los nodos reservados más lo que
-// necesitará el gang tiene que dejarle sitio.
+// powerView is the watts of each rack as seen by a pod. With a reservation that
+// the pod must respect, what runs outside the reserved nodes plus what the gang
+// will need has to leave room for it.
 type powerView struct {
 	total   map[string]int64
 	outside map[string]int64
@@ -83,7 +83,8 @@ func (v *powerView) add(node *v1.Node, rack string, watts int64) {
 	}
 }
 
-// left son los vatios libres de un rack con presupuesto, sin y con la reserva.
+// left is the free watts of a rack with a budget, without and with the
+// reservation.
 func (v *powerView) left(budget int64, rack string) (free, unheld int64) {
 	free = budget - v.total[rack]
 	unheld = free
@@ -93,7 +94,7 @@ func (v *powerView) left(budget int64, rack string) (free, unheld int64) {
 	return free, unheld
 }
 
-// power devuelve nil si no hay presupuestos.
+// power returns nil if there are no budgets.
 func (pl *Plugin) power(pod *v1.Pod) (*powerView, error) {
 	if !pl.args.Power.enabled() {
 		return nil, nil
@@ -125,8 +126,8 @@ func (pl *Plugin) nodeWatts(n fwk.NodeInfo) int64 {
 	return watts
 }
 
-// racksLeft son los vatios libres de los racks con presupuesto donde hay nodos,
-// sin y con la reserva.
+// racksLeft is the free watts of the racks with a budget that have nodes here,
+// without and with the reservation.
 func (pl *Plugin) racksLeft(v *powerView, nodes []fwk.NodeInfo) (free, unheld map[string]int64) {
 	if v == nil {
 		return nil, nil
@@ -141,8 +142,9 @@ func (pl *Plugin) racksLeft(v *powerView, nodes []fwk.NodeInfo) (free, unheld ma
 	return free, unheld
 }
 
-// gangWatts es el mayor consumo por GPU del gang. Contar todas sus GPUs a ese
-// valor puede sobrar si los pods declaran cifras distintas, pero nunca faltar.
+// gangWatts is the highest draw per GPU in the gang. Counting all its GPUs at
+// that value can overestimate if the pods declare different figures, but never
+// underestimate.
 func (pl *Plugin) gangWatts(pods []*v1.Pod) int64 {
 	var watts int64
 	for _, p := range pods {
@@ -153,7 +155,7 @@ func (pl *Plugin) gangWatts(pods []*v1.Pod) int64 {
 	return watts
 }
 
-// powerStatus indica si el rack del nodo tiene vatios para el pod.
+// powerStatus tells whether the node's rack has watts for the pod.
 func (pl *Plugin) powerStatus(s *filterState, pod *v1.Pod, node *v1.Node) *fwk.Status {
 	if s.power == nil {
 		return nil
@@ -166,11 +168,11 @@ func (pl *Plugin) powerStatus(s *filterState, pod *v1.Pod, node *v1.Node) *fwk.S
 	watts := s.request * pl.args.Power.perGPU(pod)
 	free, unheld := s.power.left(budget, rack)
 	if free < watts {
-		return fwk.NewStatus(fwk.Unschedulable, fmt.Sprintf("energía del rack %s: quedan %d W y el pod declara %d", rack, free, watts))
+		return fwk.NewStatus(fwk.Unschedulable, fmt.Sprintf("power of rack %s: %d W left and the pod declares %d", rack, free, watts))
 	}
 	if unheld < watts {
 		if owner, blocked := pl.reservation.blocksPower(pod); blocked {
-			return fwk.NewStatus(fwk.UnschedulableAndUnresolvable, "energía del rack "+rack+" reservada para "+owner)
+			return fwk.NewStatus(fwk.UnschedulableAndUnresolvable, "power of rack "+rack+" reserved for "+owner)
 		}
 	}
 	return nil

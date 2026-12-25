@@ -1,5 +1,5 @@
-// bench compara el plugin con kube-scheduler sobre la misma carga, contra un
-// API server real y nodos simulados.
+// bench compares the plugin with kube-scheduler and others on the same workload,
+// against a real API server and simulated nodes.
 package main
 
 import (
@@ -21,17 +21,17 @@ import (
 )
 
 type variant struct {
-	// config es la de kube-scheduler; en Volcano, la de su scheduler. Kueue usa
-	// siempre config/packed.yaml.
+	// config is the one for kube-scheduler or, with Volcano, for its scheduler.
+	// Kueue always uses config/packed.yaml.
 	name, config, gates string
-	gangPolicy          string // solo YuniKorn; vacío = YuniKornHard
+	gangPolicy          string // YuniKorn only; empty = YuniKornHard
 	system              harness.System
 	args                map[string]any
-	// rackConstraint exige un rack a los gangs que caben en uno: es la única
-	// forma de pedir topología al scheduler in-tree.
+	// rackConstraint requires a single rack for gangs that fit in one: it is
+	// the only way to ask the in-tree scheduler for topology.
 	rackConstraint bool
-	// declare multiplica la duración real para obtener la declarada; cero no
-	// declara ninguna. Los usuarios suelen pedir de más.
+	// declare multiplies the real duration to get the declared one; zero
+	// declares none. Users tend to ask for more than they need.
 	declare float64
 }
 
@@ -92,8 +92,9 @@ type job struct {
 
 func (j job) gpus() int { return j.Pods * int(j.GPUs) }
 
-// workload genera la carga. Depende solo de la semilla, el número de trabajos y
-// la carga ofrecida (1 = lo que el clúster absorbería sin desperdiciar nada).
+// workload generates the load. It only depends on the seed, the number of jobs,
+// and the offered load (1 = what the cluster would absorb without wasting
+// anything).
 func workload(seed uint64, n int, load float64) []job {
 	r := rand.New(rand.NewPCG(seed, 0))
 	shapes := []struct {
@@ -140,24 +141,24 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
-	kubeconfig := fs.String("kubeconfig", ".kwok/kubeconfig", "kubeconfig del clúster")
-	out := fs.String("out", "results", "directorio de resultados")
-	only := fs.String("variants", "", "variantes separadas por comas; vacío = todas")
+	kubeconfig := fs.String("kubeconfig", ".kwok/kubeconfig", "cluster kubeconfig")
+	out := fs.String("out", "results", "results directory")
+	only := fs.String("variants", "", "comma-separated variants; empty = all")
 	var err error
 	switch os.Args[1] {
 	case "run":
-		seeds := fs.String("seeds", "1,2,3", "semillas")
-		n := fs.Int("jobs", 240, "trabajos por ejecución")
-		load := fs.Float64("load", 1.1, "carga ofrecida")
+		seeds := fs.String("seeds", "1,2,3", "seeds")
+		n := fs.Int("jobs", 240, "jobs per run")
+		load := fs.Float64("load", 1.1, "offered load")
 		fs.Parse(os.Args[2:])
 		err = runAll(ctx, *kubeconfig, *out, pick(*only), *seeds, *n, *load)
 	case "scale":
-		nodes := fs.Int("nodes", 1000, "nodos")
-		gangs := fs.Int("gangs", 1500, "gangs de 4 pods × 1 GPU")
+		nodes := fs.Int("nodes", 1000, "nodes")
+		gangs := fs.Int("gangs", 1500, "gangs of 4 pods × 1 GPU")
 		fs.Parse(os.Args[2:])
 		err = scaleAll(ctx, *kubeconfig, *out, pick(*only), *nodes, *gangs)
 	case "share":
-		seeds := fs.String("seeds", "1,2,3", "semillas")
+		seeds := fs.String("seeds", "1,2,3", "seeds")
 		fs.Parse(os.Args[2:])
 		err = shareAll(ctx, *kubeconfig, *out, pick(*only), *seeds)
 	case "report":
@@ -173,7 +174,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "uso: bench run|scale|share|report [opciones]")
+	fmt.Fprintln(os.Stderr, "usage: bench run|scale|share|report [options]")
 	os.Exit(2)
 }
 
@@ -190,7 +191,7 @@ func pick(names string) []variant {
 			}
 		}
 		if !found {
-			fmt.Fprintf(os.Stderr, "variante desconocida %q\n", name)
+			fmt.Fprintf(os.Stderr, "unknown variant %q\n", name)
 			os.Exit(2)
 		}
 	}
@@ -207,18 +208,18 @@ func runAll(ctx context.Context, kubeconfig, out string, vs []variant, seeds str
 		if err != nil {
 			return err
 		}
-		// Se rota el orden para que un clúster que se degrade con el tiempo no
-		// perjudique siempre a la misma variante.
+		// Rotate the order so that a cluster that degrades over time does not
+		// always hurt the same variant.
 		for k := range vs {
 			v := vs[(k+i)%len(vs)]
 			res, err := run(ctx, c, v, seed, workload(seed, n, load), out)
 			if err != nil {
-				return fmt.Errorf("%s, semilla %d: %w", v.name, seed, err)
+				return fmt.Errorf("%s, seed %d: %w", v.name, seed, err)
 			}
 			if err := save(filepath.Join(out, fmt.Sprintf("run-%s-%d.json", v.name, seed)), res); err != nil {
 				return err
 			}
-			fmt.Printf("%-17s semilla %d: útil %.1f%%, espera media %.1fs, sin terminar %d\n",
+			fmt.Printf("%-17s seed %d: useful %.1f%%, mean wait %.1fs, unfinished %d\n",
 				v.name, seed, 100*res.UsefulUtilization, res.WaitAll.Mean, res.Unfinished)
 		}
 	}

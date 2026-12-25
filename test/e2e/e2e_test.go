@@ -1,7 +1,7 @@
 //go:build e2e
 
-// Tests contra un API server real con nodos simulados por KWOK. Requieren
-// hack/cluster.sh up y bin/gpu-scheduler.
+// Tests against a real API server with nodes simulated by KWOK. They need
+// hack/cluster.sh up and bin/gpu-scheduler.
 package e2e
 
 import (
@@ -29,7 +29,7 @@ type env struct {
 	args  map[string]any
 }
 
-// start prepara racks × perRack nodos de 8 GPUs y arranca el scheduler.
+// start prepares racks × perRack nodes with 8 GPUs and starts the scheduler.
 func start(t *testing.T, racks, perRack int, args map[string]any) *env {
 	t.Helper()
 	c, err := harness.Connect(root + ".kwok/kubeconfig")
@@ -50,7 +50,7 @@ func start(t *testing.T, racks, perRack int, args map[string]any) *env {
 	e.startScheduler()
 	t.Cleanup(func() {
 		if !e.sched.Alive() {
-			t.Error("el scheduler terminó solo")
+			t.Error("the scheduler exited on its own")
 		}
 		e.sched.Stop()
 		if t.Failed() {
@@ -58,7 +58,7 @@ func start(t *testing.T, racks, perRack int, args map[string]any) *env {
 			if len(log) > 6000 {
 				log = log[len(log)-6000:]
 			}
-			t.Logf("log del scheduler:\n%s", log)
+			t.Logf("scheduler log:\n%s", log)
 		}
 	})
 	return e
@@ -85,7 +85,7 @@ func (e *env) create(jobs ...harness.Job) {
 	}
 }
 
-// nodes devuelve el nodo de cada pod colocado del trabajo.
+// nodes returns the node of each placed pod of the job.
 func (e *env) nodes(ns, job string) []string {
 	e.Helper()
 	pods, err := e.CoreV1().Pods(ns).List(e.ctx, metav1.ListOptions{LabelSelector: harness.JobLabel + "=" + job})
@@ -106,21 +106,21 @@ func (e *env) eventually(what string, ok func() bool) {
 			return
 		}
 	}
-	e.Fatalf("no se cumplió en 30 s: %s", what)
+	e.Fatalf("not met within 30 s: %s", what)
 }
 
 func (e *env) never(what string, d time.Duration, bad func() bool) {
 	e.Helper()
 	for deadline := time.Now().Add(d); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		if bad() {
-			e.Fatalf("ocurrió: %s", what)
+			e.Fatalf("it happened: %s", what)
 		}
 	}
 }
 
 func (e *env) placed(ns, job string, n int) {
 	e.Helper()
-	e.eventually(fmt.Sprintf("%s con %d pods colocados", job, n), func() bool { return len(e.nodes(ns, job)) == n })
+	e.eventually(fmt.Sprintf("%s with %d pods placed", job, n), func() bool { return len(e.nodes(ns, job)) == n })
 }
 
 func racks(nodes []string) map[string]int {
@@ -138,49 +138,49 @@ func gang(name string, pods int, gpus int64) harness.Job {
 func in(j harness.Job, ns string) harness.Job          { j.Namespace = ns; return j }
 func priority(j harness.Job, class string) harness.Job { j.PriorityClass = class; return j }
 
-func TestGangTodoONada(t *testing.T) {
+func TestGangAllOrNothing(t *testing.T) {
 	e := start(t, 1, 2, nil)
-	e.create(gang("ocupa", 1, 8))
-	e.placed("research", "ocupa", 1)
-	e.create(gang("grande", 2, 8))
-	e.never("gang colocado a medias", 4*time.Second, func() bool { return len(e.nodes("research", "grande")) > 0 })
-	e.must(e.DeleteJob(e.ctx, "research", "ocupa"))
-	e.placed("research", "grande", 2)
+	e.create(gang("occupy", 1, 8))
+	e.placed("research", "occupy", 1)
+	e.create(gang("large", 2, 8))
+	e.never("partially placed gang", 4*time.Second, func() bool { return len(e.nodes("research", "large")) > 0 })
+	e.must(e.DeleteJob(e.ctx, "research", "occupy"))
+	e.placed("research", "large", 2)
 }
 
-func TestTopologiaPreferida(t *testing.T) {
+func TestPreferredTopology(t *testing.T) {
 	e := start(t, 3, 2, nil)
 	e.create(gang("a", 2, 4))
 	e.placed("research", "a", 2)
 	if n := e.nodes("research", "a"); n[0] != n[1] {
-		t.Errorf("a repartido en %v pudiendo ir en un nodo", n)
+		t.Errorf("a spread over %v when it fits in one node", n)
 	}
-	// Cabe entero en r0/r1/r2; el rack empezado no tiene sitio.
+	// It fits whole in r0/r1/r2; the rack in use has no room.
 	e.create(gang("b", 2, 8))
 	e.placed("research", "b", 2)
 	if r := racks(e.nodes("research", "b")); len(r) != 1 {
-		t.Errorf("b repartido en %v pudiendo ir en un rack", r)
+		t.Errorf("b spread over %v when it fits in one rack", r)
 	}
-	// Quedan 8 GPUs en el rack de a y 16 en otro: solo cabe usando los dos, y
-	// la topología es una preferencia.
+	// There are 8 GPUs left in a's rack and 16 in another: it only fits using
+	// both, and topology is a preference.
 	e.create(gang("c", 3, 8))
 	e.placed("research", "c", 3)
 }
 
-func TestTopologiaObligatoria(t *testing.T) {
+func TestRequiredTopology(t *testing.T) {
 	e := start(t, 2, 2, nil)
 	e.create(gang("x", 1, 8))
 	e.placed("research", "x", 1)
-	required := gang("dos-racks", 3, 8)
+	required := gang("two-racks", 3, 8)
 	required.SameRack = true
 	e.create(required)
-	e.never("gang repartido con topología obligatoria", 3*time.Second, func() bool { return len(e.nodes("research", "dos-racks")) > 0 })
-	fits := gang("un-rack", 2, 8)
+	e.never("gang spread despite required topology", 3*time.Second, func() bool { return len(e.nodes("research", "two-racks")) > 0 })
+	fits := gang("one-rack", 2, 8)
 	fits.SameRack = true
 	e.create(fits)
-	e.placed("research", "un-rack", 2)
-	if r := racks(e.nodes("research", "un-rack")); len(r) != 1 {
-		t.Errorf("repartido en %v", r)
+	e.placed("research", "one-rack", 2)
+	if r := racks(e.nodes("research", "one-rack")); len(r) != 1 {
+		t.Errorf("spread over %v", r)
 	}
 }
 
@@ -188,80 +188,80 @@ func quota(limit int) map[string]any {
 	return map[string]any{"teams": []any{map[string]any{"name": "research", "namespaces": []any{"research"}, "gpuLimit": limit}}}
 }
 
-func TestCuota(t *testing.T) {
+func TestQuota(t *testing.T) {
 	e := start(t, 2, 2, quota(16))
-	e.create(gang("primero", 2, 8))
-	e.placed("research", "primero", 2)
-	e.create(gang("segundo", 1, 8))
-	single := gang("suelto", 1, 1)
+	e.create(gang("first", 2, 8))
+	e.placed("research", "first", 2)
+	e.create(gang("second", 1, 8))
+	single := gang("single", 1, 1)
 	single.Single = true
-	e.create(single, in(gang("otro-equipo", 2, 8), "product"))
-	e.placed("product", "otro-equipo", 2)
-	e.never("cuota superada", 3*time.Second, func() bool {
-		return len(e.nodes("research", "segundo"))+len(e.nodes("research", "suelto")) > 0
+	e.create(single, in(gang("other-team", 2, 8), "product"))
+	e.placed("product", "other-team", 2)
+	e.never("quota exceeded", 3*time.Second, func() bool {
+		return len(e.nodes("research", "second"))+len(e.nodes("research", "single")) > 0
 	})
-	e.must(e.DeleteJob(e.ctx, "research", "primero"))
-	e.placed("research", "segundo", 1)
-	e.placed("research", "suelto", 1)
+	e.must(e.DeleteJob(e.ctx, "research", "first"))
+	e.placed("research", "second", 1)
+	e.placed("research", "single", 1)
 }
 
 func TestPreemption(t *testing.T) {
 	e := start(t, 1, 2, nil)
-	e.create(priority(gang("baja-1", 1, 8), "low"), priority(gang("baja-2", 1, 8), "low"))
-	e.placed("research", "baja-1", 1)
-	e.placed("research", "baja-2", 1)
-	e.create(priority(gang("alta", 2, 8), "high"))
-	e.placed("research", "alta", 2)
+	e.create(priority(gang("low-1", 1, 8), "low"), priority(gang("low-2", 1, 8), "low"))
+	e.placed("research", "low-1", 1)
+	e.placed("research", "low-2", 1)
+	e.create(priority(gang("high", 2, 8), "high"))
+	e.placed("research", "high", 2)
 }
 
-func TestPreemptionConTopologiaObligatoria(t *testing.T) {
+func TestPreemptionWithRequiredTopology(t *testing.T) {
 	e := start(t, 2, 2, nil)
 	for i := range 4 {
-		name := fmt.Sprintf("baja-%d", i)
+		name := fmt.Sprintf("low-%d", i)
 		e.create(priority(gang(name, 1, 8), "low"))
 		e.placed("research", name, 1)
 	}
-	j := priority(gang("alta", 2, 8), "high")
+	j := priority(gang("high", 2, 8), "high")
 	j.SameRack = true
 	e.create(j)
-	e.placed("research", "alta", 2)
-	if r := racks(e.nodes("research", "alta")); len(r) != 1 {
-		t.Errorf("repartido en %v", r)
+	e.placed("research", "high", 2)
+	if r := racks(e.nodes("research", "high")); len(r) != 1 {
+		t.Errorf("spread over %v", r)
 	}
 	left := 0
 	for i := range 4 {
-		left += len(e.nodes("research", fmt.Sprintf("baja-%d", i)))
+		left += len(e.nodes("research", fmt.Sprintf("low-%d", i)))
 	}
 	if left != 2 {
-		t.Errorf("quedan %d trabajos de baja prioridad; bastaba con desalojar 2", left)
+		t.Errorf("%d low-priority jobs left; evicting 2 was enough", left)
 	}
 }
 
-// Si lo que bloquea es la cuota, desalojar a otro equipo no arregla nada.
-func TestPreemptionYCuota(t *testing.T) {
+// If the quota is what blocks, evicting another team fixes nothing.
+func TestPreemptionAndQuota(t *testing.T) {
 	e := start(t, 1, 2, quota(8))
-	e.create(priority(in(gang("ajeno", 1, 8), "product"), "low"), priority(gang("propio", 1, 8), "low"))
-	e.placed("product", "ajeno", 1)
-	e.placed("research", "propio", 1)
+	e.create(priority(in(gang("other", 1, 8), "product"), "low"), priority(gang("own", 1, 8), "low"))
+	e.placed("product", "other", 1)
+	e.placed("research", "own", 1)
 
-	single := priority(gang("urgente", 1, 8), "high")
+	single := priority(gang("urgent", 1, 8), "high")
 	single.Single = true
 	e.create(single)
-	e.placed("research", "urgente", 1)
-	if len(e.nodes("research", "propio")) != 0 {
-		t.Error("no se desalojó el pod del mismo equipo")
+	e.placed("research", "urgent", 1)
+	if len(e.nodes("research", "own")) != 0 {
+		t.Error("the pod of the same team was not evicted")
 	}
-	e.create(priority(gang("urgente-2", 1, 8), "high"))
-	e.never("desalojo inútil o cuota superada", 4*time.Second, func() bool {
-		return len(e.nodes("product", "ajeno")) != 1 || len(e.nodes("research", "urgente-2")) > 0
+	e.create(priority(gang("urgent-2", 1, 8), "high"))
+	e.never("useless eviction or quota exceeded", 4*time.Second, func() bool {
+		return len(e.nodes("product", "other")) != 1 || len(e.nodes("research", "urgent-2")) > 0
 	})
 }
 
-func TestReservaEvitaInanicion(t *testing.T) {
+func TestReservationPreventsStarvation(t *testing.T) {
 	run := func(t *testing.T, reserveAfter string) bool {
 		e := start(t, 1, 2, map[string]any{"reserveAfter": reserveAfter, "reservationTTL": "60s"})
-		// Trabajos de medio nodo que llegan antes de que acabe el anterior: el
-		// clúster nunca se vacía por sí solo.
+		// Half-node jobs that arrive before the previous one ends: the cluster
+		// never empties on its own.
 		stream, stop := context.WithCancel(e.ctx)
 		finished := make(chan struct{})
 		defer func() { stop(); <-finished }()
@@ -294,16 +294,17 @@ func TestReservaEvitaInanicion(t *testing.T) {
 				time.Sleep(150 * time.Millisecond)
 			}
 		}()
-		e.eventually("clúster lleno", func() bool {
+		e.eventually("full cluster", func() bool {
 			pods, err := e.CoreV1().Pods("product").List(e.ctx, metav1.ListOptions{FieldSelector: "status.phase=" + string(v1.PodRunning)})
 			return err == nil && len(pods.Items) >= 4
 		})
-		e.create(gang("grande", 2, 8))
+		e.create(gang("large", 2, 8))
 		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
-			if len(e.nodes("research", "grande")) == 2 {
-				e.must(e.DeleteJob(e.ctx, "research", "grande"))
-				// Al acabar la reserva los bloqueados tienen que despertar solos.
-				e.eventually("los trabajos pequeños vuelven a entrar", func() bool {
+			if len(e.nodes("research", "large")) == 2 {
+				e.must(e.DeleteJob(e.ctx, "research", "large"))
+				// When the reservation ends, the blocked pods have to wake
+				// on their own.
+				e.eventually("the small jobs enter again", func() bool {
 					pods, err := e.CoreV1().Pods("product").List(e.ctx, metav1.ListOptions{FieldSelector: "status.phase=" + string(v1.PodRunning)})
 					return err == nil && len(pods.Items) >= 3
 				})
@@ -312,20 +313,21 @@ func TestReservaEvitaInanicion(t *testing.T) {
 		}
 		return false
 	}
-	t.Run("sin reserva", func(t *testing.T) {
+	t.Run("without reservation", func(t *testing.T) {
 		if run(t, "0s") {
-			t.Error("el gang entró sin reserva: el test no reproduce la inanición")
+			t.Error("the gang entered without a reservation: the test does not reproduce the starvation")
 		}
 	})
-	t.Run("con reserva", func(t *testing.T) {
+	t.Run("with reservation", func(t *testing.T) {
 		if !run(t, "3s") {
-			t.Error("el gang no entró en 20 s")
+			t.Error("the gang did not enter within 20 s")
 		}
 	})
 }
 
-// Un trabajo corto aprovecha el hueco de una reserva; uno largo, o sin duración
-// declarada, no. El gang arranca en cuanto acaba el que ya ocupaba el nodo.
+// A short job uses the hole of a reservation; a long one, or one without a
+// declared duration, does not. The gang starts as soon as the job that was on
+// the node ends.
 func TestBackfill(t *testing.T) {
 	e := start(t, 1, 2, map[string]any{"reserveAfter": "2s", "reservationTTL": "60s"})
 	one := func(name string, gpus int64, max time.Duration) harness.Job {
@@ -333,34 +335,34 @@ func TestBackfill(t *testing.T) {
 		j.MaxDuration = max
 		return j
 	}
-	e.create(one("largo", 8, 20*time.Second))
-	e.placed("product", "largo", 1)
+	e.create(one("long", 8, 20*time.Second))
+	e.placed("product", "long", 1)
 	begin := time.Now()
-	e.create(one("evento", 1, 0))
-	e.placed("product", "evento", 1)
-	e.create(gang("grande", 2, 8))
+	e.create(one("event", 1, 0))
+	e.placed("product", "event", 1)
+	e.create(gang("large", 2, 8))
 	time.Sleep(3 * time.Second)
-	// Al acabar un trabajo el gang se reintenta, sigue sin caber y reserva.
-	e.must(e.DeleteJob(e.ctx, "product", "evento"))
-	e.eventually("reserva creada", func() bool {
+	// When a job ends the gang is retried, still does not fit, and reserves.
+	e.must(e.DeleteJob(e.ctx, "product", "event"))
+	e.eventually("reservation created", func() bool {
 		log, _ := os.ReadFile(e.dir + "/scheduler.log")
-		return strings.Contains(string(log), "Reserva creada")
+		return strings.Contains(string(log), "Reservation created")
 	})
 
-	e.create(one("sin-plazo", 4, 0), one("pasado", 4, time.Minute), one("corto", 4, 5*time.Second))
-	e.placed("product", "corto", 1)
-	e.never("entra un trabajo que retrasaría al gang", 3*time.Second, func() bool {
-		return len(e.nodes("product", "sin-plazo"))+len(e.nodes("product", "pasado")) > 0
+	e.create(one("no-deadline", 4, 0), one("overdue", 4, time.Minute), one("short", 4, 5*time.Second))
+	e.placed("product", "short", 1)
+	e.never("a job that would delay the gang enters", 3*time.Second, func() bool {
+		return len(e.nodes("product", "no-deadline"))+len(e.nodes("product", "overdue")) > 0
 	})
-	e.must(e.DeleteJob(e.ctx, "product", "corto"))
+	e.must(e.DeleteJob(e.ctx, "product", "short"))
 	time.Sleep(time.Until(begin.Add(18 * time.Second)))
-	e.must(e.DeleteJob(e.ctx, "product", "largo"))
-	e.placed("research", "grande", 2)
+	e.must(e.DeleteJob(e.ctx, "product", "long"))
+	e.placed("research", "large", 2)
 }
 
-// kill -9 repetido con trabajos en vuelo: al final todos los gangs están
-// completos, ningún nodo pasa de su capacidad y la cuota se respeta.
-func TestCaidaDelScheduler(t *testing.T) {
+// Repeated kill -9 with jobs in flight: in the end every gang is complete, no
+// node exceeds its capacity, and the quota is respected.
+func TestSchedulerCrash(t *testing.T) {
 	const jobs, limit = 40, 160
 	e := start(t, 4, 8, quota(limit))
 	for i := range jobs {
@@ -380,7 +382,7 @@ func TestCaidaDelScheduler(t *testing.T) {
 		}
 		return n
 	}
-	e.eventually("20 gangs, que llenan la cuota", func() bool { return complete() == limit/8 })
+	e.eventually("20 gangs, which fill the quota", func() bool { return complete() == limit/8 })
 	time.Sleep(2 * time.Second)
 	pods, err := e.CoreV1().Pods("research").List(e.ctx, metav1.ListOptions{})
 	e.must(err)
@@ -393,10 +395,10 @@ func TestCaidaDelScheduler(t *testing.T) {
 	}
 	for n, g := range perNode {
 		if g > 8 {
-			t.Errorf("%s tiene %d GPUs asignadas de 8", n, g)
+			t.Errorf("%s has %d GPUs assigned out of 8", n, g)
 		}
 	}
 	if total != limit || complete() != limit/8 {
-		t.Errorf("%d GPUs asignadas en %d gangs completos; se esperaban %d en %d", total, complete(), limit, limit/8)
+		t.Errorf("%d GPUs assigned in %d complete gangs; want %d in %d", total, complete(), limit, limit/8)
 	}
 }

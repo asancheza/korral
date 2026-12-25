@@ -1,5 +1,5 @@
-// Package harness contiene lo común a los tests e2e y al benchmark: nodos
-// simulados, trabajos y el proceso del scheduler.
+// Package harness holds what the e2e tests and the benchmark share: simulated
+// nodes, jobs, and the scheduler process.
 package harness
 
 import (
@@ -38,7 +38,7 @@ const (
 
 var Namespaces = []string{"research", "product"}
 
-// System es quien decide las colas y la colocación.
+// System is what decides queues and placement.
 type System string
 
 const (
@@ -52,9 +52,9 @@ const (
 type Cluster struct {
 	kubernetes.Interface
 	Kubeconfig string
-	// System fija cómo se crean los trabajos; lo cambia el arranque de cada uno.
+	// System sets how jobs are created; starting each system changes it.
 	System System
-	// GangPolicy es el plazo y el estilo de los placeholders de YuniKorn.
+	// GangPolicy is the timeout and style of YuniKorn's placeholders.
 	GangPolicy string
 	dynamic    dynamic.Interface
 }
@@ -69,7 +69,7 @@ func Connect(kubeconfig string) (*Cluster, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Los protobuf ahorran la mayor parte de la CPU del cliente en la carga.
+	// Protobuf saves most of the client's CPU under load.
 	cfg.ContentType = "application/vnd.kubernetes.protobuf"
 	cs, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
@@ -78,7 +78,7 @@ func Connect(kubeconfig string) (*Cluster, error) {
 	return &Cluster{Interface: cs, Kubeconfig: kubeconfig, dynamic: dyn}, nil
 }
 
-// Setup crea los namespaces y las prioridades, y vacía el clúster.
+// Setup creates the namespaces and priorities, and empties the cluster.
 func (c *Cluster) Setup(ctx context.Context) error {
 	for _, ns := range Namespaces {
 		_, err := c.CoreV1().Namespaces().Create(ctx, &v1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}, metav1.CreateOptions{})
@@ -89,7 +89,7 @@ func (c *Cluster) Setup(ctx context.Context) error {
 			_, err := c.CoreV1().ServiceAccounts(ns).Get(ctx, "default", metav1.GetOptions{})
 			return err == nil, nil
 		}); err != nil {
-			return fmt.Errorf("ServiceAccount de %s: %w", ns, err)
+			return fmt.Errorf("ServiceAccount of %s: %w", ns, err)
 		}
 	}
 	for name, value := range map[string]int32{"low": 10, "high": 1000} {
@@ -103,7 +103,7 @@ func (c *Cluster) Setup(ctx context.Context) error {
 	return c.Reset(ctx)
 }
 
-// Reset borra trabajos y nodos, y espera a que desaparezcan.
+// Reset deletes jobs and nodes, and waits for them to be gone.
 func (c *Cluster) Reset(ctx context.Context) error {
 	now := metav1.DeleteOptions{GracePeriodSeconds: new(int64)}
 	if err := c.resetExternal(ctx); err != nil {
@@ -131,7 +131,7 @@ func (c *Cluster) Reset(ctx context.Context) error {
 				return false, err
 			}
 			for _, p := range pods.Items {
-				// Kueue ya no corre y no quitará los suyos.
+				// Kueue is no longer running and will not remove its own.
 				if len(p.Finalizers) > 0 {
 					if _, err := c.CoreV1().Pods(ns).Patch(ctx, p.Name, types.MergePatchType, noFinalizers, metav1.PatchOptions{}); err != nil && !apierrors.IsNotFound(err) {
 						return false, err
@@ -202,19 +202,19 @@ func (c *Cluster) CreateNodes(ctx context.Context, racks, perRack int, gpus int6
 	})
 }
 
-// Job es un trabajo de entrenamiento: pods iguales que arrancan a la vez.
+// Job is a training job: identical pods that start together.
 type Job struct {
 	Name, Namespace string
 	Pods            int
 	GPUs            int64
 	PriorityClass   string
-	// Single crea pods sueltos, sin PodGroup.
+	// Single creates standalone pods, without a PodGroup.
 	Single bool
-	// SameRack exige un solo rack.
+	// SameRack requires a single rack.
 	SameRack bool
-	// MaxDuration es la duración declarada; cero significa ninguna.
+	// MaxDuration is the declared duration; zero means none.
 	MaxDuration time.Duration
-	// Annotations van en los pods y en el PodGroup.
+	// Annotations go on the pods and on the PodGroup.
 	Annotations map[string]string
 }
 
@@ -308,7 +308,7 @@ func (c *Cluster) DeleteJob(ctx context.Context, namespace, name string) error {
 		return err
 	}
 	switch c.System {
-	case Kueue, YuniKorn: // Kueue borra el Workload al desaparecer los pods; YuniKorn no crea objetos.
+	case Kueue, YuniKorn: // Kueue deletes the Workload once the pods are gone; YuniKorn creates no objects.
 		return nil
 	case KAI:
 		err = c.dynamic.Resource(kaiGroups).Namespace(namespace).Delete(ctx, name, now)
@@ -323,12 +323,12 @@ func (c *Cluster) DeleteJob(ctx context.Context, namespace, name string) error {
 	return err
 }
 
-// Scheduler son los procesos de una variante: uno con kube-scheduler o
-// YuniKorn, y varios con el resto. Corren en el host.
+// Scheduler is the processes of a variant: one with kube-scheduler or YuniKorn,
+// and several with the others. They run on the host.
 type Scheduler struct {
 	procs []*process
 	log   *os.File
-	// Started es cuándo arrancó el último proceso, el que coloca los pods.
+	// Started is when the last process started, the one that places the pods.
 	Started time.Time
 }
 
@@ -363,8 +363,8 @@ func (s *Scheduler) start(bin string, args ...string) error {
 	return nil
 }
 
-// StartScheduler arranca bin con la configuración base. args se superponen a
-// los del plugin; gates vacío equivale a un kube-scheduler de fábrica.
+// StartScheduler starts bin with the base configuration. args override those of
+// the plugin; empty gates mean a stock kube-scheduler.
 func (c *Cluster) StartScheduler(bin, base, dir, gates string, args map[string]any) (*Scheduler, error) {
 	c.System = Native
 	s, err := newScheduler(dir)
@@ -386,8 +386,9 @@ func (c *Cluster) startKubeScheduler(s *Scheduler, bin, base, dir, gates string,
 	path := filepath.Join(dir, "scheduler.yaml")
 	err = rewrite(base, path, func(cfg map[string]any) {
 		cfg["clientConnection"] = map[string]any{"kubeconfig": kubeconfig, "qps": 5000, "burst": 5000}
-		// El benchmark comprime horas en segundos; con el máximo de fábrica (10 s)
-		// mediríamos sobre todo el backoff. Es igual para todas las variantes.
+		// The benchmark squeezes hours into seconds; with the stock maximum
+		// (10 s) it would mostly measure backoff. It is the same for every
+		// variant.
 		cfg["podInitialBackoffSeconds"], cfg["podMaxBackoffSeconds"] = 1, 1
 		if args != nil {
 			profile := cfg["profiles"].([]any)[0].(map[string]any)
@@ -407,7 +408,7 @@ func (c *Cluster) startKubeScheduler(s *Scheduler, bin, base, dir, gates string,
 	return s.start(bin, flags...)
 }
 
-// rewrite copia un YAML aplicándole un cambio.
+// rewrite copies a YAML file applying a change to it.
 func rewrite(from, to string, change func(map[string]any)) error {
 	raw, err := os.ReadFile(from)
 	if err != nil {
@@ -425,7 +426,7 @@ func rewrite(from, to string, change func(map[string]any)) error {
 	return os.WriteFile(to, out, 0o600)
 }
 
-// Alive indica si todos los procesos siguen en marcha.
+// Alive tells whether every process is still running.
 func (s *Scheduler) Alive() bool {
 	for _, p := range s.procs {
 		if !p.alive() {
@@ -444,7 +445,7 @@ func (p *process) alive() bool {
 	}
 }
 
-// CPUTime es la CPU de todos los procesos. Solo se conoce cuando terminan.
+// CPUTime is the CPU used by all the processes. It is only known once they exit.
 func (s *Scheduler) CPUTime() time.Duration {
 	var total time.Duration
 	for _, p := range s.procs {
@@ -454,7 +455,7 @@ func (s *Scheduler) CPUTime() time.Duration {
 	return total
 }
 
-// Kill termina los procesos sin darles opción a limpiar, como una caída real.
+// Kill ends the processes without letting them clean up, like a real crash.
 func (s *Scheduler) Kill() { s.signal(syscall.SIGKILL) }
 func (s *Scheduler) Stop() { s.signal(syscall.SIGTERM) }
 

@@ -14,7 +14,7 @@ type rackUsage struct{ free, capacity int64 }
 type scoreState struct {
 	request int64
 	racks   map[string]rackUsage
-	// avoidSuspects deja los nodos sospechosos para el final.
+	// avoidSuspects leaves suspect nodes for last.
 	avoidSuspects bool
 }
 
@@ -42,8 +42,8 @@ func (pl *Plugin) PreScore(_ context.Context, state fwk.CycleState, pod *v1.Pod,
 	return nil
 }
 
-// Score llena primero los nodos y racks ya empezados para conservar enteros los
-// vacíos. Los pods sin GPU se alejan de los nodos que tienen.
+// Score fills nodes and racks already in use first, to keep the empty ones
+// whole. Pods without GPUs stay away from the nodes that have them.
 func (pl *Plugin) Score(_ context.Context, state fwk.CycleState, _ *v1.Pod, node fwk.NodeInfo) (int64, *fwk.Status) {
 	data, err := state.Read(scoreStateKey)
 	if err != nil {

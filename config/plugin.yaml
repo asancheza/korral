@@ -1,5 +1,5 @@
-# Plugin completo. Los gates GenericWorkload y TopologyAwareWorkloadScheduling
-# se pasan por línea de comandos.
+# The whole plugin. The GenericWorkload and TopologyAwareWorkloadScheduling gates
+# are set on the command line.
 apiVersion: kubescheduler.config.k8s.io/v1
 kind: KubeSchedulerConfiguration
 leaderElection:
@@ -24,7 +24,7 @@ profiles:
         enabled: [{name: GPUScheduling}]
         disabled: [{name: TopologyPlacementGenerator}]
       placementScore:
-        # Primero cuántos pods entran; entre iguales decide GPUScheduling.
+        # First, how many pods fit; GPUScheduling breaks ties.
         enabled:
           - {name: PodGroupPodsCount, weight: 100}
           - {name: GPUScheduling, weight: 1}
@@ -44,9 +44,10 @@ profiles:
             failedValue: failed
             avoidSuspectFrom: 64
             recoveredAnnotation: gpumend.io/recovered-at
-            # Antes de activarlo, aplica config/policies/recovered-annotation.yaml.
+            # Before turning it on, apply
+            # config/policies/recovered-annotation.yaml.
             recoveredPriority: false
-          # Presupuesto de vatios declarados por rack; sin rackWatts no hay límite.
+          # Budget of declared watts per rack; without rackWatts there is no limit.
           # power:
           #   wattsPerGPU: 700
           #   rackWatts: 40000

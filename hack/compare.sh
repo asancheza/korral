@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Prepara Kueue, Volcano, KAI y YuniKorn para el benchmark:
-#   build    compila sus binarios en bin/ desde los tags oficiales
-#   install  instala sus CRD en el clúster de hack/cluster.sh
-# Los controladores corren en el host, como gpu-scheduler; los arranca bench.
+# Prepares Kueue, Volcano, KAI, and YuniKorn for the benchmark:
+#   build    builds their binaries into bin/ from the official tags
+#   install  installs their CRDs in the cluster of hack/cluster.sh
+# The controllers run on the host, like gpu-scheduler; bench starts them.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 KUEUE=v0.21.2 VOLCANO=v1.16.1 KAI=v0.22.0 YUNIKORN=v1.10.0
@@ -18,8 +18,8 @@ build)
   clone kueue kubernetes-sigs/kueue "$KUEUE"
   clone volcano volcano-sh/volcano "$VOLCANO"
   B="$PWD/bin"
-  # Kueue lee el certificado de métricas de una ruta fija en /etc aunque las
-  # métricas estén desactivadas. Es el único cambio sobre el tag.
+  # Kueue reads the metrics certificate from a fixed path in /etc even when
+  # metrics are off. This is the only change over the tag.
   sed -i.orig 's|^const defaultMetricsCertPath = .*|var defaultMetricsCertPath = os.Getenv("KUEUE_CERTS")|' "$W/kueue/cmd/kueue/app/server.go"
   (cd "$W/kueue" && go build -o "$B/kueue" ./cmd/kueue)
   (cd "$W/volcano" && go build -o "$B/vc-scheduler" ./cmd/scheduler && go build -o "$B/vc-controller-manager" ./cmd/controller-manager)
@@ -35,7 +35,8 @@ install)
   clone volcano volcano-sh/volcano "$VOLCANO"
   clone kai kai-scheduler/KAI-scheduler "$KAI"
   [[ -f "$W/kueue.yaml" ]] || curl -fsSL -o "$W/kueue.yaml" "https://github.com/kubernetes-sigs/kueue/releases/download/$KUEUE/manifests.yaml"
-  # El API server está en Docker y llega a los webhooks por host.docker.internal.
+  # The API server runs in Docker and reaches the webhooks through
+  # host.docker.internal.
   C=.kwok/certs
   if [[ ! -f $C/ca.crt ]]; then
     openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj /CN=gpu-scheduler-bench \
@@ -53,5 +54,5 @@ install)
   find "$W/kai/deployments/kai-scheduler/crds" -name '*.yaml' -exec kubectl apply --server-side -f {} ';' >/dev/null
   kubectl wait --for=condition=Established crd --all --timeout=60s >/dev/null
   ;;
-*) echo "uso: $0 build|install" >&2; exit 2 ;;
+*) echo "usage: $0 build|install" >&2; exit 2 ;;
 esac

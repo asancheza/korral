@@ -13,8 +13,8 @@ import (
 	"gpu-scheduler/pkg/planner"
 )
 
-// Las métricas salen en el /metrics de kube-scheduler. Las etiquetas están
-// acotadas por la configuración: ninguna es por pod, trabajo, nodo ni namespace.
+// The metrics are served in kube-scheduler's /metrics. The configuration bounds
+// their labels: none is per pod, job, node, or namespace.
 var (
 	waitSeconds = metrics.NewHistogramVec(&metrics.HistogramOpts{
 		Name:    "korral_job_wait_seconds",
@@ -61,12 +61,12 @@ const (
 	reasonRack        reason = "rack"
 	reasonPower       reason = "power"
 	reasonReservation reason = "reservation"
-	// reasonOther es que por GPUs cabía: CPU, afinidad u otro filtro.
+	// reasonOther means it did fit by GPUs: CPU, affinity, or another filter.
 	reasonOther reason = "other"
 )
 
-// jobTracker recuerda cada trabajo desde el primer intento. Vive en memoria:
-// tras un reinicio, los gangs ya colocados no vuelven a contar.
+// jobTracker remembers each job since its first attempt. It lives in memory:
+// after a restart, gangs already placed are not counted again.
 type jobTracker struct {
 	mu   sync.Mutex
 	jobs map[string]*trackedJob
@@ -76,8 +76,8 @@ type trackedJob struct {
 	team    string
 	created time.Time
 	reason  reason
-	// placed indica que ya se midió la espera; min, cuántos pods faltan para
-	// contar los racks.
+	// placed means that the wait was already measured; min is how many pods are
+	// missing before counting the racks.
 	placed bool
 	min    int
 	racks  sets.Set[string]
@@ -85,8 +85,8 @@ type trackedJob struct {
 
 func newJobTracker() *jobTracker { return &jobTracker{jobs: map[string]*trackedJob{}} }
 
-// attempt anota el resultado de un intento. exists se consulta con el candado
-// puesto: si el objeto se borra después, el evento de borrado espera y limpia.
+// attempt records the result of an attempt. exists is called with the lock held:
+// if the object is deleted later, the delete event waits and cleans up.
 func (t *jobTracker) attempt(key string, j trackedJob, why reason, exists func() bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -114,7 +114,7 @@ func (j *trackedJob) setReason(why reason) {
 	}
 }
 
-// bound anota un pod colocado. rack está vacío si el pod no usa GPUs.
+// bound records a placed pod. rack is empty if the pod uses no GPUs.
 func (t *jobTracker) bound(key, rack string, gang bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -151,7 +151,7 @@ func (t *jobTracker) forget(key string) {
 	}
 }
 
-// teamLabel agrupa los namespaces sin equipo para no crear una serie por cada uno.
+// teamLabel groups the namespaces without a team, to avoid one series for each.
 func (pl *Plugin) teamLabel(namespace string) string {
 	if t := pl.teamsByNS[namespace]; t != nil {
 		return t.Name
@@ -159,7 +159,7 @@ func (pl *Plugin) teamLabel(namespace string) string {
 	return "undeclared"
 }
 
-// gangReason explica por qué un gang no tiene candidatos.
+// gangReason explains why a gang has no candidates.
 func gangReason(all []planner.Node, gang planner.Gang, opts planner.Options) reason {
 	fits := func(singleRack bool, power map[string]int64) bool {
 		return len(planner.Candidates(all, gang, planner.Options{SingleRack: singleRack, Limit: 1, Power: power})) > 0
@@ -175,8 +175,8 @@ func gangReason(all []planner.Node, gang planner.Gang, opts planner.Options) rea
 	return reasonGPUs
 }
 
-// trackPod anota el intento de un pod suelto; los gangs los anota
-// GeneratePlacements.
+// trackPod records the attempt of a standalone pod; GeneratePlacements records
+// gangs.
 func (pl *Plugin) trackPod(pod *v1.Pod, s *filterState) error {
 	why := reasonQuota
 	if limit := s.team.GPULimit; limit == nil || s.used+s.request <= *limit {
@@ -210,11 +210,11 @@ func (pl *Plugin) trackPod(pod *v1.Pod, s *filterState) error {
 	return nil
 }
 
-// recordBound se llama con cada pod colocado de verdad.
+// recordBound is called for every pod that is really placed.
 func (pl *Plugin) recordBound(pod *v1.Pod, nodeName string) {
 	rack := ""
 	if pl.request(pod) > 0 {
-		rack = "sin-rack/" + nodeName
+		rack = "no-rack/" + nodeName
 		if n, err := pl.handle.SharedInformerFactory().Core().V1().Nodes().Lister().Get(nodeName); err == nil {
 			if r, ok := n.Labels[pl.args.RackLabel]; ok {
 				rack = r

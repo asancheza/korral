@@ -17,8 +17,8 @@ import (
 	"gpu-scheduler/internal/harness"
 )
 
-// grace es cuánto se espera tras la última llegada antes de dar por
-// interbloqueados los trabajos que queden.
+// grace is how long to wait after the last arrival before treating the remaining
+// jobs as deadlocked.
 const grace = 150 * time.Second
 
 type stats struct {
@@ -26,26 +26,27 @@ type stats struct {
 	Mean, P50, P95, Max float64
 }
 
-// result son las métricas de una ejecución. Tiempos en segundos.
+// result holds the metrics of one run. Times are in seconds.
 type result struct {
 	Variant string
 	Seed    uint64
 	Jobs    int
 	Load    float64
-	// UsefulUtilization cuenta solo GPUs de trabajos con todos sus pods
-	// colocados; Allocated, todas las asignadas. Ambas, hasta la última llegada.
+	// UsefulUtilization only counts GPUs of jobs with all their pods placed;
+	// Allocated counts every assigned GPU. Both, until the last arrival.
 	UsefulUtilization, Allocated float64
-	// Makespan es cero si quedó algún trabajo sin terminar.
+	// Makespan is zero if any job did not finish.
 	Makespan   float64
 	Unfinished int
-	// Los trabajos sin colocar cuentan con lo que habían esperado al final, así
-	// que las esperas son una cota inferior si Unfinished > 0.
+	// Unplaced jobs count with what they had waited at the end, so waits are a
+	// lower bound if Unfinished > 0.
 	WaitAll, WaitSmall, WaitLarge stats
 	WaitByTeam                    map[string]stats
-	// SingleRack es la fracción de gangs de varios pods que cabían en un rack y
-	// quedaron en uno.
+	// SingleRack is the fraction of multi-pod gangs that fit in a rack and
+	// ended up in one.
 	SingleRack float64
-	// ExtraRacks es la media de racks por encima del mínimo en gangs de varios pods.
+	// ExtraRacks is the mean number of racks above the minimum in multi-pod
+	// gangs.
 	ExtraRacks       float64
 	SchedulerCPUSecs float64
 }
@@ -56,7 +57,7 @@ type tracked struct {
 	nodes                     map[string]string
 }
 
-// trace es lo observado en una ejecución.
+// trace is what was observed in one run.
 type trace struct {
 	jobs       map[string]*tracked
 	start, end time.Time
@@ -73,7 +74,7 @@ func run(ctx context.Context, c *harness.Cluster, v variant, seed uint64, jobs [
 	return summarize(v, seed, jobs, t.jobs, t.start, t.end, t.allocated, t.cpu), nil
 }
 
-// execute lanza la carga y para cuando terminan todos los trabajos o al llegar a limit.
+// execute submits the load and stops when every job ends or at limit.
 func execute(ctx context.Context, c *harness.Cluster, v variant, jobs []job, dir string, limit time.Duration) (*trace, error) {
 	if err := c.Setup(ctx); err != nil {
 		return nil, err
@@ -99,7 +100,8 @@ func execute(ctx context.Context, c *harness.Cluster, v variant, jobs []job, dir
 	lastArrival := jobs[len(jobs)-1].Arrival
 	begin := time.Now()
 
-	// allocated acumula GPUs × segundos asignadas, se usen o no.
+	// allocated accumulates assigned GPUs × seconds, whether or not they are
+	// used.
 	var held int
 	var allocated float64
 	last := begin
@@ -170,8 +172,8 @@ func execute(ctx context.Context, c *harness.Cluster, v variant, jobs []job, dir
 			j.SameRack = true
 		}
 		if v.declare > 0 {
-			// Un segundo de margen: el trabajo dura desde que todos sus pods están
-			// colocados y el plazo, desde que arranca cada uno.
+			// One second of margin: the job lasts from when all its pods are
+			// placed, and the deadline from when each of them starts.
 			j.MaxDuration = time.Duration(v.declare*float64(j.Duration)) + time.Second
 		}
 		mu.Lock()
@@ -191,7 +193,7 @@ func execute(ctx context.Context, c *harness.Cluster, v variant, jobs []job, dir
 		return nil, ctx.Err()
 	}
 	if !sched.Alive() {
-		return nil, errors.New("el scheduler terminó durante la prueba")
+		return nil, errors.New("the scheduler exited during the test")
 	}
 	cancel()
 	sched.Stop()

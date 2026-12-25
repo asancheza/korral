@@ -7,9 +7,10 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 )
 
-// maxDuration es cuánto puede ocupar un pod su nodo desde que arranca. Sale de
-// activeDeadlineSeconds porque kubelet lo hace cumplir: quien declare de menos
-// pierde su trabajo, no retrasa el de otro. Incluye el margen de terminación.
+// maxDuration is how long a pod can occupy its node after it starts. It comes
+// from activeDeadlineSeconds because the kubelet enforces it: whoever declares
+// too little loses their own job instead of delaying someone else's. It includes
+// the termination grace period.
 func maxDuration(pod *v1.Pod) (time.Duration, bool) {
 	s := pod.Spec.ActiveDeadlineSeconds
 	if s == nil {
@@ -22,9 +23,9 @@ func maxDuration(pod *v1.Pod) (time.Duration, bool) {
 	return time.Duration(d) * time.Second, true
 }
 
-// freeAt es cuándo acabará el último trabajo con duración declarada en los
-// nodos. Los que no la declaran no cuentan: podrían acabar en cualquier momento,
-// así que no justifican ocupar un hueco.
+// freeAt is when the last job with a declared duration will end on the nodes.
+// Those that declare none do not count: they could end at any time, so they do
+// not justify filling a hole.
 func (pl *Plugin) freeAt(owner string, nodes sets.Set[string]) time.Time {
 	var last time.Time
 	for name := range nodes {
@@ -56,8 +57,8 @@ func (pl *Plugin) refreshBackfill() {
 	}
 }
 
-// longestPod representa al gang ante una reserva: el que no declara duración o,
-// si todos la declaran, el que más tarda.
+// longestPod represents the gang when checked against a reservation: the pod
+// that declares no duration or, if all do, the longest one.
 func longestPod(pods []*v1.Pod) *v1.Pod {
 	out := pods[0]
 	longest, ok := maxDuration(out)

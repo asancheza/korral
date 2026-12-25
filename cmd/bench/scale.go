@@ -21,12 +21,12 @@ type scaleResult struct {
 	SchedulerCPUSecs float64
 }
 
-// scaleAll mide pods/s con la cola ya llena: crea los pods con el scheduler
-// parado y cronometra desde que arranca hasta que coloca el último.
+// scaleAll measures pods/s with the queue already full: it creates the pods with
+// the scheduler stopped, and times from its start until the last one is placed.
 func scaleAll(ctx context.Context, kubeconfig, out string, vs []variant, nodes, gangs int) error {
 	const perRack = 20
 	if gangs*4 > nodes*gpusPerNode || nodes%perRack != 0 {
-		return fmt.Errorf("los nodos deben ser múltiplo de %d y tener sitio para %d gangs", perRack, gangs)
+		return fmt.Errorf("nodes must be a multiple of %d and have room for %d gangs", perRack, gangs)
 	}
 	c, err := harness.Connect(kubeconfig)
 	if err != nil {
@@ -43,8 +43,8 @@ func scaleAll(ctx context.Context, kubeconfig, out string, vs []variant, nodes, 
 		dir := filepath.Join(out, "logs", "scale-"+v.name)
 		var kueue *harness.Scheduler
 		if v.system == harness.Kueue {
-			// Sus webhooks tienen que ver la creación de los pods: arranca antes,
-			// con las colas retenidas.
+			// Its webhooks have to see the pods being created, so it starts
+			// earlier, with its queues on hold.
 			if kueue, err = c.StartKueue(ctx, ".", dir, true); err != nil {
 				return err
 			}
@@ -72,7 +72,7 @@ func scaleAll(ctx context.Context, kubeconfig, out string, vs []variant, nodes, 
 		if err := save(filepath.Join(out, fmt.Sprintf("scale-%s.json", v.name)), res); err != nil {
 			return err
 		}
-		fmt.Printf("%-17s %d nodos, %d pods: %.1fs, %.0f pods/s, CPU %.1fs\n",
+		fmt.Printf("%-17s %d nodes, %d pods: %.1fs, %.0f pods/s, CPU %.1fs\n",
 			v.name, nodes, res.Pods, res.Seconds, res.PodsPerSecond, res.SchedulerCPUSecs)
 	}
 	return c.Reset(ctx)
@@ -94,13 +94,13 @@ func scaleOne(ctx context.Context, c *harness.Cluster, v variant, kueue *harness
 	}
 	for pending := pods; pending > 0; {
 		if time.Since(begin) > 15*time.Minute || !sched.Alive() {
-			return nil, fmt.Errorf("%d pods sin colocar", pending)
+			return nil, fmt.Errorf("%d pods not placed", pending)
 		}
 		time.Sleep(250 * time.Millisecond)
 		pending = 0
 		for _, ns := range harness.Namespaces {
 			l, err := c.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{
-				FieldSelector: "spec.nodeName=", LabelSelector: harness.JobLabel, ResourceVersion: "0", // los placeholders de YuniKorn no la llevan
+				FieldSelector: "spec.nodeName=", LabelSelector: harness.JobLabel, ResourceVersion: "0", // YuniKorn's placeholders do not have it
 			})
 			if err != nil {
 				return nil, err

@@ -43,8 +43,8 @@ var (
 	noFinalizers = []byte(`{"metadata":{"finalizers":null}}`)
 )
 
-// resetExternal quita lo que dejan los otros sistemas. Los webhooks van primero:
-// sin Kueue en marcha bloquearían la creación de pods.
+// resetExternal removes what the other systems leave behind. Webhooks go first:
+// without Kueue running they would block pod creation.
 func (c *Cluster) resetExternal(ctx context.Context) error {
 	const name = "kueue-mutating-webhook-configuration"
 	admission := c.AdmissionregistrationV1()
@@ -64,7 +64,7 @@ func (c *Cluster) resetExternal(ctx context.Context) error {
 	return c.purge(ctx, hyperNodes, "")
 }
 
-// purge borra todos los objetos de un tipo. No falla si el CRD no está.
+// purge deletes every object of a type. It does not fail if the CRD is missing.
 func (c *Cluster) purge(ctx context.Context, r schema.GroupVersionResource, ns string) error {
 	objs := c.dynamic.Resource(r).Namespace(ns)
 	err := objs.DeleteCollection(ctx, metav1.DeleteOptions{}, metav1.ListOptions{})
@@ -107,7 +107,8 @@ func gpuCapacity(nodes *v1.NodeList) (gpus, cpus int64) {
 	return gpus, cpus
 }
 
-// applyQueues aplica un manifiesto con la mitad del clúster en ${GPUS} y ${CPUS}.
+// applyQueues applies a manifest with half of the cluster in ${GPUS} and
+// ${CPUS}.
 func (c *Cluster) applyQueues(ctx context.Context, path string, replace ...string) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -123,8 +124,8 @@ func (c *Cluster) applyQueues(ctx context.Context, path string, replace ...strin
 	return c.apply(ctx, []byte(strings.NewReplacer(replace...).Replace(string(raw))))
 }
 
-// StartKueue arranca Kueue y un kube-scheduler con bin packing. Con hold, las
-// colas no admiten nada hasta llamar a ReleaseKueue.
+// StartKueue starts Kueue and a kube-scheduler with bin packing. With hold, the
+// queues admit nothing until ReleaseKueue is called.
 func (c *Cluster) StartKueue(ctx context.Context, root, dir string, hold bool) (*Scheduler, error) {
 	c.System = Kueue
 	s, err := newScheduler(dir)
@@ -151,7 +152,7 @@ func (c *Cluster) StartKueue(ctx context.Context, root, dir string, hold bool) (
 	}
 	if err := wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, time.Minute, true, func(ctx context.Context) (bool, error) {
 		if !s.Alive() {
-			return false, fmt.Errorf("kueue terminó al arrancar; ver %s", dir)
+			return false, fmt.Errorf("kueue exited on startup; see %s", dir)
 		}
 		resp, err := http.Get(kueueHealth)
 		if err != nil {
@@ -164,7 +165,7 @@ func (c *Cluster) StartKueue(ctx context.Context, root, dir string, hold bool) (
 	}
 	hooks, err := os.ReadFile(filepath.Join(root, kueueWebhooks))
 	if err != nil {
-		return fail(fmt.Errorf("falta hack/compare.sh install: %w", err))
+		return fail(fmt.Errorf("run hack/compare.sh install first: %w", err))
 	}
 	if err := c.apply(ctx, hooks); err != nil {
 		return fail(err)
@@ -187,7 +188,7 @@ func (c *Cluster) StartKueue(ctx context.Context, root, dir string, hold bool) (
 	return s, nil
 }
 
-// WaitKueueWorkloads espera a que Kueue haya registrado n trabajos.
+// WaitKueueWorkloads waits until Kueue has registered n jobs.
 func (c *Cluster) WaitKueueWorkloads(ctx context.Context, n int) error {
 	return wait.PollUntilContextTimeout(ctx, time.Second, 10*time.Minute, true, func(ctx context.Context) (bool, error) {
 		seen := 0
@@ -202,7 +203,7 @@ func (c *Cluster) WaitKueueWorkloads(ctx context.Context, n int) error {
 	})
 }
 
-// ReleaseKueue abre las colas que se arrancaron retenidas.
+// ReleaseKueue opens the queues that were started on hold.
 func (c *Cluster) ReleaseKueue(ctx context.Context) error {
 	for _, q := range Namespaces {
 		if _, err := c.dynamic.Resource(kueueQueues).Patch(ctx, q, types.MergePatchType, []byte(`{"spec":{"stopPolicy":"None"}}`), metav1.PatchOptions{}); err != nil {
@@ -233,8 +234,8 @@ func (c *Cluster) waitKueueQueues(ctx context.Context) error {
 	})
 }
 
-// StartVolcano arranca el scheduler y los controladores de Volcano, y declara
-// cada rack como un HyperNode.
+// StartVolcano starts Volcano's scheduler and controllers, and declares each
+// rack as a HyperNode.
 func (c *Cluster) StartVolcano(ctx context.Context, root, dir, conf string) (*Scheduler, error) {
 	c.System = Volcano
 	s, err := newScheduler(dir)
@@ -270,8 +271,8 @@ func (c *Cluster) StartVolcano(ctx context.Context, root, dir, conf string) (*Sc
 	return s, nil
 }
 
-// createHyperNodes crea un HyperNode de nivel 1 por rack y uno de nivel 2 con
-// todos ellos.
+// createHyperNodes creates a tier 1 HyperNode per rack and a tier 2 one with all
+// of them.
 func (c *Cluster) createHyperNodes(ctx context.Context, nodes *v1.NodeList) error {
 	create := func(name string, tier int64, members []any) error {
 		_, err := c.dynamic.Resource(hyperNodes).Create(ctx, &unstructured.Unstructured{Object: map[string]any{
@@ -299,8 +300,8 @@ func (c *Cluster) createHyperNodes(ctx context.Context, nodes *v1.NodeList) erro
 	return create("cluster", 2, racks)
 }
 
-// finishPods marca los pods como terminados, igual que haría el kubelet: Kueue no
-// libera la cuota de un gang borrado mientras sus pods parezcan en marcha.
+// finishPods marks the pods as finished, as the kubelet would: Kueue does not
+// release the quota of a deleted gang while its pods seem to be running.
 func (c *Cluster) finishPods(ctx context.Context, ns, job string) error {
 	pods, err := c.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: JobLabel + "=" + job, ResourceVersion: "0"})
 	if err != nil {

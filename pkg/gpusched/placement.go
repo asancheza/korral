@@ -16,9 +16,9 @@ import (
 	"gpu-scheduler/pkg/planner"
 )
 
-// GeneratePlacements propone los racks donde kube-scheduler intentará colocar
-// el gang. Sustituye a TopologyPlacementGenerator, que solo admite topología
-// obligatoria y sin ella trata el clúster como un único conjunto.
+// GeneratePlacements proposes the racks where kube-scheduler will try to place
+// the gang. It replaces TopologyPlacementGenerator, which only supports required
+// topology and otherwise treats the cluster as a single set.
 func (pl *Plugin) GeneratePlacements(_ context.Context, _ fwk.PodGroupCycleState, pg fwk.PodGroupInfo, parent *fwk.Placement) (*fwk.GeneratePlacementsResult, *fwk.Status) {
 	pods := pg.GetUnscheduledPods()
 	if pg.GetPodGroup() == nil || len(pods) == 0 {
@@ -66,7 +66,7 @@ func (pl *Plugin) GeneratePlacements(_ context.Context, _ fwk.PodGroupCycleState
 			continue
 		}
 		if !ok {
-			rack = "sin-rack/" + node.Name
+			rack = "no-rack/" + node.Name
 		}
 		byRack[rack] = append(byRack[rack], n)
 		capacity := n.GetAllocatable().GetScalarResources()[pl.resource]
@@ -135,7 +135,7 @@ func (pl *Plugin) GeneratePlacements(_ context.Context, _ fwk.PodGroupCycleState
 	} else {
 		pl.reservation.release(key, outcomeQuota)
 	}
-	// Con pods ya colocados es un gang que recupera alguno, no uno nuevo.
+	// With pods already placed it is a gang that lost some, not a new one.
 	job := trackedJob{team: pl.teamLabel(group.Namespace), created: group.CreationTimestamp.Time, min: gang.Min}
 	if groupState.ScheduledPodsCount() > 0 {
 		job.placed, job.min = true, 0
@@ -145,14 +145,14 @@ func (pl *Plugin) GeneratePlacements(_ context.Context, _ fwk.PodGroupCycleState
 		return err == nil
 	})
 
-	// Aunque ya se sepa que no cabe, el rechazo tiene que salir de Filter: si
-	// ningún pod llega a PreFilter, el PodGroupPostFilter de DynamicResources
-	// devuelve error (1.37.4) y DefaultPreemption no llega a ejecutarse.
+	// Even when it is known not to fit, the rejection has to come from Filter:
+	// if no pod reaches PreFilter, the PodGroupPostFilter of DynamicResources
+	// returns an error (1.37.4) and DefaultPreemption never runs.
 	//
-	// Cuando sí hay candidatos, el clúster entero cubre lo que el planificador no
-	// mira: CPU, afinidad entre pods y demás filtros.
+	// When there are candidates, the whole cluster covers what the planner does
+	// not look at: CPU, pod affinity, and the other filters.
 	if !required {
-		return &fwk.GeneratePlacementsResult{Placements: append(out, &fwk.Placement{Name: "clúster", Nodes: parent.Nodes})}, nil
+		return &fwk.GeneratePlacementsResult{Placements: append(out, &fwk.Placement{Name: "cluster", Nodes: parent.Nodes})}, nil
 	}
 	if len(out) == 0 {
 		for _, rack := range slices.Sorted(maps.Keys(byRack)) {
@@ -160,7 +160,7 @@ func (pl *Plugin) GeneratePlacements(_ context.Context, _ fwk.PodGroupCycleState
 		}
 	}
 	if len(out) == 0 {
-		return nil, fwk.NewStatus(fwk.Unschedulable, "ningún nodo tiene la etiqueta "+label)
+		return nil, fwk.NewStatus(fwk.Unschedulable, "no node has the label "+label)
 	}
 	return &fwk.GeneratePlacementsResult{Placements: out}, nil
 }
@@ -177,15 +177,15 @@ func (pl *Plugin) requiredDomain(label string, required bool, scheduled []*v1.Po
 		}
 		d := n.Node().Labels[label]
 		if d == "" || (domain != "" && d != domain) {
-			return "", fmt.Errorf("los pods ya colocados del gang no comparten %s", label)
+			return "", fmt.Errorf("the gang's placed pods do not share %s", label)
 		}
 		domain = d
 	}
 	return domain, nil
 }
 
-// eligible descarta nodos que ningún pod del gang podría usar, para no
-// proponerlos ni reservarlos.
+// eligible discards nodes that no pod of the gang could use, so that they are
+// neither proposed nor reserved.
 func (pl *Plugin) eligible(pods []*v1.Pod, node *v1.Node) bool {
 	if node.Spec.Unschedulable || pl.args.Health.failed(node) {
 		return false
@@ -201,8 +201,8 @@ func (pl *Plugin) eligible(pods []*v1.Pod, node *v1.Node) bool {
 	})
 }
 
-// gangWithinQuota evita reservar nodos para un gang que la cuota impediría usar.
-// Quien aplica la cuota es Filter.
+// gangWithinQuota avoids reserving nodes for a gang that the quota would keep
+// from using them. Filter is what enforces the quota.
 func (pl *Plugin) gangWithinQuota(namespace string, gang planner.Gang) (bool, error) {
 	team := pl.team(namespace)
 	if team.GPULimit == nil {
@@ -257,8 +257,9 @@ func without(nodes []planner.Node, excluded sets.Set[string]) []planner.Node {
 	return slices.DeleteFunc(slices.Clone(nodes), func(n planner.Node) bool { return excluded.Has(n.Name) })
 }
 
-// ScorePlacement devuelve un coste: primero nodos sospechosos, si el gang los
-// evita; después racks usados y por último GPUs que quedarían libres en ellos. NormalizePlacementScore lo convierte en nota.
+// ScorePlacement returns a cost: first suspect nodes, if the gang avoids them;
+// then racks used; and last, GPUs that would be left free in them.
+// NormalizePlacementScore turns it into a score.
 func (pl *Plugin) ScorePlacement(_ context.Context, _ fwk.PlacementCycleState, pg fwk.PodGroupInfo, placement *fwk.PodGroupAssignments) (int64, *fwk.Status) {
 	label := pl.args.RackLabel
 	rackOf := make(map[string]string, len(placement.Nodes))
@@ -266,7 +267,7 @@ func (pl *Plugin) ScorePlacement(_ context.Context, _ fwk.PlacementCycleState, p
 	for _, n := range placement.Nodes {
 		rack, ok := n.Node().Labels[label]
 		if !ok {
-			rack = "sin-rack/" + n.Node().Name
+			rack = "no-rack/" + n.Node().Name
 		}
 		rackOf[n.Node().Name] = rack
 		free[rack] += n.GetAllocatable().GetScalarResources()[pl.resource] - n.GetRequested().GetScalarResources()[pl.resource]
@@ -302,8 +303,8 @@ func (pl *Plugin) ScorePlacement(_ context.Context, _ fwk.PlacementCycleState, p
 
 func (pl *Plugin) PlacementScoreExtensions() fwk.PlacementScoreExtensions { return pl }
 
-// NormalizePlacementScore puntúa por posición y no en proporción al coste: al
-// escalar, el número de racks taparía las diferencias de fragmentación.
+// NormalizePlacementScore scores by position and not in proportion to the cost:
+// when scaling, the number of racks would hide differences in fragmentation.
 func (pl *Plugin) NormalizePlacementScore(_ context.Context, _ fwk.PodGroupCycleState, _ fwk.PodGroupInfo, scores []fwk.PlacementScore) *fwk.Status {
 	costs := make([]int64, len(scores))
 	for i, s := range scores {

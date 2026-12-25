@@ -338,7 +338,7 @@ their duration.
   hold GPUs that these tables do not count as used.
 - The configuration is in `config/{kueue,volcano,kai,yunikorn}`. Gangs, queues, and
   required racks (where they exist) were checked in each one before measuring
-  (`TestExternos*` in `test/e2e`).
+  (`TestExternal*` in `test/e2e`).
 - **Compatibility.** Kueue v0.21.2 is built against Kubernetes 1.37. Volcano v1.16.1 is
   built against 1.36 and **does not declare support for 1.37**. It worked on 1.37.4
   here, but it is not a supported combination. The same goes for KAI v0.22.0 (built

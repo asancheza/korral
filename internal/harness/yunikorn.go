@@ -11,15 +11,17 @@ import (
 )
 
 const (
-	// YuniKornHard conserva el gang siempre; 900 s es el plazo de fábrica.
+	// YuniKornHard always keeps the gang; 900 s is the default timeout.
 	YuniKornHard = "placeholderTimeoutInSeconds=900 gangSchedulingStyle=Hard"
-	// YuniKornSoft suelta los placeholders a los 20 s y coloca los pods sueltos.
+	// YuniKornSoft drops the placeholders after 20 s and places the pods one by
+	// one.
 	YuniKornSoft = "placeholderTimeoutInSeconds=20 gangSchedulingStyle=Soft"
 )
 
-// StartYuniKorn arranca el scheduler de YuniKorn sin su admission controller:
-// los pods ya llevan el scheduler, la aplicación y la cola. interval es la pausa
-// entre pasadas de su shim y gangPolicy, sus schedulingPolicyParameters.
+// StartYuniKorn starts YuniKorn's scheduler without its admission controller:
+// the pods already carry the scheduler, the application, and the queue. interval
+// is the pause between passes of its shim, and gangPolicy its
+// schedulingPolicyParameters.
 func (c *Cluster) StartYuniKorn(ctx context.Context, root, dir, interval, gangPolicy string) (*Scheduler, error) {
 	c.System, c.GangPolicy = YuniKorn, gangPolicy
 	s, err := newScheduler(dir)
@@ -45,9 +47,9 @@ func (c *Cluster) StartYuniKorn(ctx context.Context, root, dir, interval, gangPo
 	return s, nil
 }
 
-// yunikornPod declara el gang en las anotaciones. YuniKorn crea un placeholder
-// por miembro, sin JobLabel, y los pods de verdad los sustituyen cuando están
-// todos colocados.
+// yunikornPod declares the gang in the annotations. YuniKorn creates a
+// placeholder per member, without JobLabel, and the real pods replace them once
+// they are all placed.
 func yunikornPod(pod *v1.Pod, j Job, gangPolicy string) error {
 	pod.Spec.SchedulerName = "yunikorn"
 	pod.Labels["applicationId"] = j.Name

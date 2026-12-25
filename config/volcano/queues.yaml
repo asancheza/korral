@@ -1,4 +1,4 @@
-# Dos equipos con el mismo peso y sin tope.
+# Two teams with the same weight and no cap.
 apiVersion: scheduling.volcano.sh/v1beta1
 kind: Queue
 metadata: {name: research}

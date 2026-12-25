@@ -13,8 +13,8 @@ import (
 	"gpu-scheduler/internal/harness"
 )
 
-// Reparto entre equipos: research llena la cola en t=0 y product llega después.
-// Se mide mientras ambos tienen trabajo de sobra esperando.
+// Sharing between teams: research fills the queue at t=0 and product arrives
+// later. It is measured while both have plenty of queued work.
 const (
 	shareLate = 20 * time.Second
 	shareFrom = 40 * time.Second
@@ -24,16 +24,16 @@ const (
 type shareResult struct {
 	Variant string
 	Seed    uint64
-	// Research y Product son la fracción de las GPU·s del clúster que usó cada
-	// equipo entre shareFrom y shareTo.
+	// Research and Product are the fraction of the cluster's GPU·s that each
+	// team used between shareFrom and shareTo.
 	Research, Product float64
-	// Queued son los trabajos de cada equipo aún sin colocar al final. Si es
-	// cero, ese equipo se quedó sin cola y la medida no vale.
+	// Queued is how many jobs of each team are still unplaced at the end. If it
+	// is zero, that team ran out of work and the measurement is not valid.
 	Queued map[string]int
 }
 
-// shareLoad son pods de un nodo entero, para que ni la fragmentación ni los
-// gangs influyan en el reparto.
+// shareLoad uses pods of one whole node, so that neither fragmentation nor gangs
+// affect the sharing.
 func shareLoad(seed uint64) []job {
 	r := rand.New(rand.NewPCG(seed, 1))
 	var jobs []job
@@ -65,13 +65,13 @@ func shareAll(ctx context.Context, kubeconfig, out string, vs []variant, seeds s
 			v := vs[(k+i)%len(vs)]
 			t, err := execute(ctx, c, v, shareLoad(seed), filepath.Join(out, "logs", fmt.Sprintf("share-%s-%d", v.name, seed)), shareTo)
 			if err != nil {
-				return fmt.Errorf("%s, semilla %d: %w", v.name, seed, err)
+				return fmt.Errorf("%s, seed %d: %w", v.name, seed, err)
 			}
 			res := summarizeShare(v, seed, t)
 			if err := save(filepath.Join(out, fmt.Sprintf("share-%s-%d.json", v.name, seed)), res); err != nil {
 				return err
 			}
-			fmt.Printf("%-17s semilla %d: research %.1f%%, product %.1f%%, en cola %v\n", v.name, seed, 100*res.Research, 100*res.Product, res.Queued)
+			fmt.Printf("%-17s seed %d: research %.1f%%, product %.1f%%, queued %v\n", v.name, seed, 100*res.Research, 100*res.Product, res.Queued)
 		}
 	}
 	return c.Reset(ctx)

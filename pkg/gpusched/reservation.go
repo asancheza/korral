@@ -9,14 +9,13 @@ import (
 	"k8s.io/klog/v2"
 )
 
-// reservations retiene nodos para un gang que lleva demasiado esperando.
-// kube-scheduler prueba con el siguiente trabajo cuando uno no cabe, así que un
-// flujo continuo de trabajos pequeños puede impedir para siempre que se junte
-// sitio para uno grande. Solo hay una reserva activa: varias a la vez podrían
-// bloquear el clúster entero.
+// reservations holds nodes for a gang that has waited too long. kube-scheduler
+// tries the next job when one does not fit, so a steady stream of small jobs can
+// keep a large one from ever finding room. There is only one active reservation:
+// several at once could block the whole cluster.
 //
-// Vive en memoria. Tras un reinicio se vuelve a crear, porque la espera se mide
-// desde la creación del PodGroup.
+// It lives in memory. After a restart it is created again, because the wait is
+// measured from the creation of the PodGroup.
 type reservations struct {
 	mu       sync.Mutex
 	ttl      time.Duration
@@ -26,7 +25,7 @@ type reservations struct {
 	cooldown map[string]time.Time
 }
 
-// outcome es por qué acaba una reserva; también es una etiqueta de métrica.
+// outcome is why a reservation ends; it is also a metric label.
 type outcome string
 
 const (
@@ -43,15 +42,15 @@ type reservation struct {
 	team     string
 	priority int32
 	nodes    sets.Set[string]
-	// watts son los que el gang necesitará en cada rack con presupuesto.
+	// watts is what the gang will need in each rack with a budget.
 	watts map[string]int64
 	timer *time.Timer
-	// until es cuándo se vaciarán como tarde los nodos, según las duraciones
-	// declaradas. Hasta entonces caben trabajos que acaben antes (backfill). Cero
-	// significa que no se admite ninguno.
+	// until is when the nodes will be empty at the latest, based on the
+	// declared durations. Until then, jobs that end earlier can enter
+	// (backfill). Zero means that none can.
 	until time.Time
-	// blocked son los pods rechazados por la reserva, que hay que despertar al
-	// liberarla porque ningún evento del clúster lo haría.
+	// blocked is the pods rejected because of the reservation. They have to be
+	// woken when it is released, because no cluster event would do it.
 	blocked map[string]*v1.Pod
 }
 
@@ -59,9 +58,9 @@ func newReservations(ttl time.Duration, logger klog.Logger, activate func(map[st
 	return &reservations{ttl: ttl, logger: logger, activate: activate, cooldown: map[string]time.Time{}}
 }
 
-// blocks indica si el nodo está retenido para otro y apunta el pod para
-// despertarlo al liberarlo. Un pod de mayor prioridad que el dueño ignora la
-// reserva, y uno que acaba a tiempo aprovecha el hueco.
+// blocks tells whether the node is held for another job, and records the pod to
+// wake it on release. A pod with higher priority than the owner ignores the
+// reservation, and one that ends in time uses the hole.
 func (r *reservations) blocks(pod *v1.Pod, node string) (string, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -71,7 +70,7 @@ func (r *reservations) blocks(pod *v1.Pod, node string) (string, bool) {
 	return r.block(pod), true
 }
 
-// blocksPower es blocks para los vatios que el gang necesitará en sus racks.
+// blocksPower is blocks for the watts that the gang will need in its racks.
 func (r *reservations) blocksPower(pod *v1.Pod) (string, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -81,8 +80,8 @@ func (r *reservations) blocksPower(pod *v1.Pod) (string, bool) {
 	return r.block(pod), true
 }
 
-// powerHeld devuelve los nodos reservados y los vatios retenidos por rack, o
-// nada si el pod no tiene que respetar la reserva.
+// powerHeld returns the reserved nodes and the watts held per rack, or nothing
+// if the pod does not have to respect the reservation.
 func (r *reservations) powerHeld(pod *v1.Pod) (sets.Set[string], map[string]int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -97,7 +96,7 @@ func (r *reservations) block(pod *v1.Pod) string {
 	return r.active.owner
 }
 
-// holds es blocks sin apuntar el pod.
+// holds is blocks without recording the pod.
 func (r *reservations) holds(pod *v1.Pod, node string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -108,7 +107,7 @@ func (r *reservations) held(pod *v1.Pod, node string) bool {
 	return r.active != nil && r.active.nodes.Has(node) && r.yields(pod)
 }
 
-// yields indica si el pod tiene que ceder ante la reserva.
+// yields tells whether the pod has to give way to the reservation.
 func (r *reservations) yields(pod *v1.Pod) bool {
 	a := r.active
 	if a == nil || a.owner == entityKey(pod) || priority(pod) > a.priority {
@@ -118,7 +117,7 @@ func (r *reservations) yields(pod *v1.Pod) bool {
 	return !ok || now().Add(d).After(a.until)
 }
 
-// heldForOther indica si el pod ha entrado por backfill.
+// heldForOther tells whether the pod entered through backfill.
 func (r *reservations) heldForOther(pod *v1.Pod, node string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -126,7 +125,7 @@ func (r *reservations) heldForOther(pod *v1.Pod, node string) bool {
 	return a != nil && a.nodes.Has(node) && a.owner != entityKey(pod) && priority(pod) <= a.priority
 }
 
-// canReserve indica si el gang puede reservar ahora.
+// canReserve tells whether the gang can reserve now.
 func (r *reservations) canReserve(owner string, priority int32) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -136,9 +135,9 @@ func (r *reservations) canReserve(owner string, priority int32) bool {
 	return r.active == nil || (r.active.owner != owner && priority > r.active.priority)
 }
 
-// refresh adelanta until cuando los trabajos que ocupan los nodos acaban antes
-// de lo declarado. Nunca lo retrasa: ni un trabajo de backfill ni uno que pasa
-// de su duración pueden aplazar el arranque del dueño más allá de lo previsto.
+// refresh brings until forward when the jobs on the nodes end before they
+// declared. It never postpones it: neither a backfilled job nor one that
+// overruns can delay the owner's start beyond what was expected.
 func (r *reservations) refresh(freeAt func(owner string, nodes sets.Set[string]) time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -164,12 +163,12 @@ func (r *reservations) reserve(owner, team string, priority int32, nodes []strin
 	}
 	reservationsActive.WithLabelValues(team).Set(1)
 	reservedNodes.Set(float64(len(nodes)))
-	r.logger.Info("Reserva creada", "gang", owner, "nodos", nodes, "vatios", watts, "ttl", r.ttl, "backfillHasta", until)
+	r.logger.Info("Reservation created", "gang", owner, "nodes", nodes, "watts", watts, "ttl", r.ttl, "backfillUntil", until)
 	r.mu.Unlock()
 	r.wake(blocked)
 }
 
-// nodesFor devuelve los nodos reservados para el gang, si los tiene.
+// nodesFor returns the nodes reserved for the gang, if any.
 func (r *reservations) nodesFor(owner string) sets.Set[string] {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -189,7 +188,7 @@ func (r *reservations) release(owner string, why outcome) {
 	r.wake(blocked)
 }
 
-// expire libera la reserva y deja turno a otros durante el mismo tiempo.
+// expire releases the reservation and lets others go first for the same time.
 func (r *reservations) expire(owner string) {
 	r.mu.Lock()
 	t := now()
@@ -213,7 +212,7 @@ func (r *reservations) clear(why outcome) map[string]*v1.Pod {
 	reservationsActive.WithLabelValues(a.team).Set(0)
 	reservedNodes.Set(0)
 	reservationsTotal.WithLabelValues(string(why)).Inc()
-	r.logger.Info("Reserva liberada", "gang", a.owner, "motivo", why, "podsBloqueados", len(a.blocked))
+	r.logger.Info("Reservation released", "gang", a.owner, "reason", why, "blockedPods", len(a.blocked))
 	return a.blocked
 }
 

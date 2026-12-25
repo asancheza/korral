@@ -8,21 +8,21 @@ import (
 	"k8s.io/kubernetes/pkg/scheduler/framework"
 )
 
-// fairQueue reparte la cola entre equipos con tiempo virtual (weighted fair
-// queueing): cada trabajo recibe al llegar una etiqueta según las GPUs que su
-// equipo ya ha encolado dividido por su peso. La etiqueta no cambia, así que el
-// heap de kube-scheduler sigue siendo válido; ordenar por uso instantáneo
-// movería elementos ya colocados.
+// fairQueue shares the queue between teams with virtual time (weighted fair
+// queueing): on arrival each job gets a tag based on the GPUs its team has
+// already queued, divided by its weight. The tag never changes, so
+// kube-scheduler's heap stays valid; ordering by current usage would move items
+// already in it.
 //
-// El tiempo virtual avanza con las GPUs admitidas y no con la etiqueta del
-// admitido: los trabajos entran a menudo fuera de orden (backoff, gangs que no
-// caben) y saltar a una etiqueta alta perjudicaría al equipo que llega después.
+// Virtual time advances with the admitted GPUs and not with the tag of the
+// admitted job: jobs often enter out of order (backoff, gangs that do not fit),
+// and jumping to a high tag would hurt the team that arrives later.
 type fairQueue struct {
 	mu      sync.Mutex
 	virtual float64
 	finish  map[string]float64
 	entries map[string]*fairEntry
-	// waiting son los trabajos en cola de cada equipo.
+	// waiting is the number of queued jobs of each team.
 	waiting map[string]int
 	weights map[string]int64
 }
@@ -32,9 +32,10 @@ type fairEntry struct {
 	start    float64
 	gpus     int64
 	admitted bool
-	// recovered pasa por delante del reparto. Se decide al llegar y no cambia.
+	// recovered goes ahead of the sharing. It is decided on arrival and never
+	// changes.
 	recovered bool
-	// pod es uno cualquiera del trabajo: basta para despertarlo entero.
+	// pod is any pod of the job: enough to wake all of it.
 	pod *v1.Pod
 }
 
@@ -56,7 +57,7 @@ func (q *fairQueue) tag(key string, team *Team, gpus int64, pod *v1.Pod, recover
 	return e.start, e.recovered
 }
 
-// recoveredWaiting devuelve un pod de cada trabajo recuperado aún en cola.
+// recoveredWaiting returns one pod of each recovered job still in the queue.
 func (q *fairQueue) recoveredWaiting() map[string]*v1.Pod {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -69,7 +70,7 @@ func (q *fairQueue) recoveredWaiting() map[string]*v1.Pod {
 	return pods
 }
 
-// admitted indica si es la primera vez que se admite el trabajo.
+// admitted tells whether this is the first time the job is admitted.
 func (q *fairQueue) admitted(key string) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -102,21 +103,20 @@ func (q *fairQueue) leave(e *fairEntry) {
 	if q.waiting[e.team]--; q.waiting[e.team] == 0 {
 		delete(q.waiting, e.team)
 	}
-	// Con la cola vacía todos vuelven a empezar igual.
+	// When the queue empties, everyone starts again as equals.
 	if len(q.waiting) == 0 {
 		clear(q.finish)
 		q.virtual = 0
 	}
 }
 
-// Less ordena por prioridad, después los recreados tras una avería (si están
-// activados), después por reparto entre equipos y al final por
-// antigüedad.
+// Less orders by priority, then jobs recreated after a failure (if enabled),
+// then sharing between teams, and finally age.
 func (pl *Plugin) Less(a, b fwk.QueuedEntityInfo) bool {
 	if pa, pb := a.GetPriority(), b.GetPriority(); pa != pb {
 		return pa > pb
 	}
-	// La etiqueta depende del orden en que se piden: primero el más antiguo.
+	// The tag depends on the order in which they are requested: oldest first.
 	var ta, tb float64
 	var ra, rb bool
 	if b.GetTimestamp().Before(a.GetTimestamp()) {
@@ -148,9 +148,9 @@ func (pl *Plugin) fairTag(e fwk.QueuedEntityInfo) (float64, bool) {
 	return pl.arrive(pods)
 }
 
-// arrive registra el trabajo en el reparto si aún no lo está. No basta con Less:
-// un trabajo que llega con la cola vacía se intenta sin compararse con nadie, y
-// se quedaría sin etiqueta hasta después de que lleguen otros.
+// arrive registers the job for sharing if it is not there yet. Less is not
+// enough: a job that arrives at an empty queue is tried without being compared
+// with any other, and would have no tag until after others arrive.
 func (pl *Plugin) arrive(pods []*v1.Pod) (float64, bool) {
 	if len(pods) == 0 {
 		return 0, false

@@ -50,8 +50,8 @@ var metrics = []struct {
 	{"Scheduler CPU (s)", "%.1f", func(r result) float64 { return r.SchedulerCPUSecs }},
 }
 
-// report resume los resultados en Markdown: media y, entre paréntesis, mínimo y
-// máximo entre semillas.
+// report summarizes the results in Markdown: the mean and, in parentheses, the
+// minimum and maximum across seeds.
 func report(dir string) error {
 	runs, err := loadAll[result](filepath.Join(dir, "run-*.json"))
 	if err != nil {
