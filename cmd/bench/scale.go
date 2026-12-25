@@ -99,7 +99,9 @@ func scaleOne(ctx context.Context, c *harness.Cluster, v variant, kueue *harness
 		time.Sleep(250 * time.Millisecond)
 		pending = 0
 		for _, ns := range harness.Namespaces {
-			l, err := c.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{FieldSelector: "spec.nodeName=", ResourceVersion: "0"})
+			l, err := c.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{
+				FieldSelector: "spec.nodeName=", LabelSelector: harness.JobLabel, ResourceVersion: "0", // los placeholders de YuniKorn no la llevan
+			})
 			if err != nil {
 				return nil, err
 			}

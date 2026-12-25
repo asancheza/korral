@@ -40,9 +40,11 @@ var Namespaces = []string{"research", "product"}
 type System string
 
 const (
-	Native  System = ""
-	Kueue   System = "kueue"
-	Volcano System = "volcano"
+	Native   System = ""
+	Kueue    System = "kueue"
+	Volcano  System = "volcano"
+	KAI      System = "kai"
+	YuniKorn System = "yunikorn"
 )
 
 type Cluster struct {
@@ -214,6 +216,11 @@ func (c *Cluster) CreateJob(ctx context.Context, j Job) error {
 			return err
 		}
 	}
+	if c.System == KAI {
+		if err := c.createKAIGroup(ctx, j); err != nil {
+			return err
+		}
+	}
 	if !j.Single && c.System == Native {
 		pg := &schedulingv1beta1.PodGroup{
 			ObjectMeta: metav1.ObjectMeta{Name: j.Name, Namespace: j.Namespace},
@@ -257,6 +264,12 @@ func (c *Cluster) CreateJob(ctx context.Context, j Job) error {
 			kueuePod(pod, j)
 		case c.System == Volcano:
 			volcanoPod(pod, j)
+		case c.System == KAI:
+			kaiPod(pod, j)
+		case c.System == YuniKorn:
+			if errs[i] = yunikornPod(pod, j); errs[i] != nil {
+				return
+			}
 		case !j.Single:
 			pod.Spec.SchedulingGroup = &v1.PodSchedulingGroup{PodGroupName: &j.Name}
 		}
@@ -282,8 +295,10 @@ func (c *Cluster) DeleteJob(ctx context.Context, namespace, name string) error {
 		return err
 	}
 	switch c.System {
-	case Kueue: // Kueue borra el Workload al desaparecer los pods.
+	case Kueue, YuniKorn: // Kueue borra el Workload al desaparecer los pods; YuniKorn no crea objetos.
 		return nil
+	case KAI:
+		err = c.dynamic.Resource(kaiGroups).Namespace(namespace).Delete(ctx, name, now)
 	case Volcano:
 		err = c.dynamic.Resource(volcanoGroups).Namespace(namespace).Delete(ctx, name, now)
 	default:
@@ -295,8 +310,8 @@ func (c *Cluster) DeleteJob(ctx context.Context, namespace, name string) error {
 	return err
 }
 
-// Scheduler son los procesos de una variante: normalmente uno, y dos con Kueue
-// o Volcano. Corren en el host.
+// Scheduler son los procesos de una variante: uno con kube-scheduler o
+// YuniKorn, y varios con el resto. Corren en el host.
 type Scheduler struct {
 	procs []*process
 	log   *os.File

@@ -49,6 +49,10 @@ var variants = []variant{
 	{name: "volcano", system: harness.Volcano, config: "scheduler.conf"},
 	{name: "volcano-rack", system: harness.Volcano, config: "scheduler.conf", rackConstraint: true},
 	{name: "volcano-enqueue", system: harness.Volcano, config: "enqueue.conf"},
+	{name: "kai", system: harness.KAI},
+	{name: "kai-rack", system: harness.KAI, rackConstraint: true},
+	{name: "yunikorn", system: harness.YuniKorn, config: "1s"},
+	{name: "yunikorn-100ms", system: harness.YuniKorn, config: "100ms"},
 }
 
 func start(ctx context.Context, c *harness.Cluster, v variant, dir string) (*harness.Scheduler, error) {
@@ -57,6 +61,10 @@ func start(ctx context.Context, c *harness.Cluster, v variant, dir string) (*har
 		return c.StartKueue(ctx, ".", dir, false)
 	case harness.Volcano:
 		return c.StartVolcano(ctx, ".", dir, v.config)
+	case harness.KAI:
+		return c.StartKAI(ctx, ".", dir)
+	case harness.YuniKorn:
+		return c.StartYuniKorn(ctx, ".", dir, v.config)
 	}
 	return c.StartScheduler("bin/gpu-scheduler", v.config, dir, v.gates, v.args)
 }

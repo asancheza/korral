@@ -43,7 +43,7 @@ var (
 	noFinalizers = []byte(`{"metadata":{"finalizers":null}}`)
 )
 
-// resetExternal quita lo que dejan Kueue y Volcano. Los webhooks van primero:
+// resetExternal quita lo que dejan los otros sistemas. Los webhooks van primero:
 // sin Kueue en marcha bloquearían la creación de pods.
 func (c *Cluster) resetExternal(ctx context.Context) error {
 	const name = "kueue-mutating-webhook-configuration"
@@ -55,7 +55,7 @@ func (c *Cluster) resetExternal(ctx context.Context) error {
 		return err
 	}
 	for _, ns := range Namespaces {
-		for _, r := range []schema.GroupVersionResource{kueueWorkloads, volcanoGroups} {
+		for _, r := range []schema.GroupVersionResource{kueueWorkloads, volcanoGroups, kaiGroups, kaiBindRequests} {
 			if err := c.purge(ctx, r, ns); err != nil {
 				return err
 			}
@@ -107,6 +107,22 @@ func gpuCapacity(nodes *v1.NodeList) (gpus, cpus int64) {
 	return gpus, cpus
 }
 
+// applyQueues aplica un manifiesto con la mitad del clúster en ${GPUS} y ${CPUS}.
+func (c *Cluster) applyQueues(ctx context.Context, path string, replace ...string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	nodes, err := c.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return err
+	}
+	gpus, cpus := gpuCapacity(nodes)
+	teams := int64(len(Namespaces))
+	replace = append(replace, "${GPUS}", strconv.FormatInt(gpus/teams, 10), "${CPUS}", strconv.FormatInt(cpus/teams, 10))
+	return c.apply(ctx, []byte(strings.NewReplacer(replace...).Replace(string(raw))))
+}
+
 // StartKueue arranca Kueue y un kube-scheduler con bin packing. Con hold, las
 // colas no admiten nada hasta llamar a ReleaseKueue.
 func (c *Cluster) StartKueue(ctx context.Context, root, dir string, hold bool) (*Scheduler, error) {
@@ -153,25 +169,11 @@ func (c *Cluster) StartKueue(ctx context.Context, root, dir string, hold bool) (
 	if err := c.apply(ctx, hooks); err != nil {
 		return fail(err)
 	}
-	nodes, err := c.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return fail(err)
-	}
-	queues, err := os.ReadFile(filepath.Join(root, "config/kueue/queues.yaml"))
-	if err != nil {
-		return fail(err)
-	}
-	gpus, cpus := gpuCapacity(nodes)
 	policy := "None"
 	if hold {
 		policy = "Hold"
 	}
-	rendered := strings.NewReplacer(
-		"${GPUS}", strconv.FormatInt(gpus/int64(len(Namespaces)), 10),
-		"${CPUS}", strconv.FormatInt(cpus/int64(len(Namespaces)), 10),
-		"${STOP_POLICY}", policy,
-	).Replace(string(queues))
-	if err := c.apply(ctx, []byte(rendered)); err != nil {
+	if err := c.applyQueues(ctx, filepath.Join(root, "config/kueue/queues.yaml"), "${STOP_POLICY}", policy); err != nil {
 		return fail(err)
 	}
 	if !hold {

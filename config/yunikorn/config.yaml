@@ -1,0 +1,32 @@
+# Apache YuniKorn: dos equipos con la mitad garantizada y sin tope, nodos
+# ordenados por GPUs para compactar y sin preemption, como el resto de variantes.
+# ${GPUS} y ${CPUS} son la mitad del clúster; las pone el benchmark.
+# ${INTERVAL} es 1s, el valor de fábrica, o 100ms en la variante yunikorn-100ms.
+apiVersion: v1
+kind: Namespace
+metadata: {name: yunikorn}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: yunikorn-configs, namespace: yunikorn}
+data:
+  kubernetes.qps: "5000"
+  kubernetes.burst: "5000"
+  service.schedulingInterval: ${INTERVAL}
+  queues.yaml: |
+    partitions:
+      - name: default
+        nodesortpolicy:
+          type: binpacking
+          resourceweights: {nvidia.com/gpu: 1}
+        preemption: {enabled: false, quotapreemptionenabled: false}
+        queues:
+          - name: root
+            submitacl: "*"
+            queues:
+              - name: research
+                resources: {guaranteed: {nvidia.com/gpu: "${GPUS}", vcore: "${CPUS}"}}
+                properties: {application.sort.policy: fifo}
+              - name: product
+                resources: {guaranteed: {nvidia.com/gpu: "${GPUS}", vcore: "${CPUS}"}}
+                properties: {application.sort.policy: fifo}

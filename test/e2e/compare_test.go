@@ -16,12 +16,12 @@ import (
 	"gpu-scheduler/internal/harness"
 )
 
-// Comprueban que Kueue y Volcano hacen lo que el benchmark les atribuye. Se
+// Comprueban que los otros sistemas hacen lo que el benchmark les atribuye. Se
 // saltan si no se han instalado con hack/compare.sh.
 func onEach(t *testing.T, racks, perRack int, test func(e *env)) {
-	for _, system := range []harness.System{harness.Kueue, harness.Volcano} {
+	for _, system := range []harness.System{harness.Kueue, harness.Volcano, harness.KAI, harness.YuniKorn} {
 		t.Run(string(system), func(t *testing.T) {
-			if _, err := os.Stat(root + "bin/vc-scheduler"); err != nil {
+			if _, err := os.Stat(root + "bin/yunikorn"); err != nil {
 				t.Skip("falta hack/compare.sh build")
 			}
 			c, err := harness.Connect(root + ".kwok/kubeconfig")
@@ -33,10 +33,15 @@ func onEach(t *testing.T, racks, perRack int, test func(e *env)) {
 			e := &env{T: t, Cluster: c, ctx: ctx, dir: t.TempDir()}
 			e.must(c.Setup(ctx))
 			e.must(c.CreateNodes(ctx, racks, perRack, 8))
-			if system == harness.Kueue {
+			switch system {
+			case harness.Kueue:
 				e.sched, err = c.StartKueue(ctx, root, e.dir, false)
-			} else {
+			case harness.Volcano:
 				e.sched, err = c.StartVolcano(ctx, root, e.dir, "scheduler.conf")
+			case harness.KAI:
+				e.sched, err = c.StartKAI(ctx, root, e.dir)
+			case harness.YuniKorn:
+				e.sched, err = c.StartYuniKorn(ctx, root, e.dir, "1s")
 			}
 			e.must(err)
 			t.Cleanup(func() {
@@ -78,6 +83,9 @@ func TestExternosGangTodoONada(t *testing.T) {
 
 func TestExternosTopologiaObligatoria(t *testing.T) {
 	onEach(t, 2, 2, func(e *env) {
+		if e.System == harness.YuniKorn {
+			e.Skip("YuniKorn no tiene topología de gangs")
+		}
 		e.create(gang("x", 1, 8))
 		e.placed("research", "x", 1)
 		required := gang("dos-racks", 3, 8)
@@ -121,9 +129,11 @@ func TestExternosColas(t *testing.T) {
 		for i := range 4 {
 			e.create(in(gang(fmt.Sprintf("p%02d", i), 1, 8), "product"))
 		}
-		time.Sleep(2 * time.Second)
-		for i := range 4 {
-			e.must(e.DeleteJob(e.ctx, "research", fmt.Sprintf("r%02d", i)))
+		time.Sleep(5 * time.Second) // YuniKorn tarda unos 2 s en aceptar un trabajo.
+		for i := range 12 {
+			if name := fmt.Sprintf("r%02d", i); len(e.nodes("research", name)) > 0 {
+				e.must(e.DeleteJob(e.ctx, "research", name))
+			}
 		}
 		e.eventually("el relevo ocupa todo", func() bool { return e.running("research")+e.running("product") == 4 })
 		if n := e.running("product"); n != 2 {

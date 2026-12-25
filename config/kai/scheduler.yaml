@@ -1,0 +1,4 @@
+# KAI Scheduler. Solo "allocate": las acciones de fábrica consolidation, reclaim
+# y preempt desalojan pods en marcha, y ninguna otra variante lo hace. Al no
+# declarar "tiers" se usan los plugins de fábrica, que ya compactan GPUs.
+actions: "allocate, stalegangeviction"

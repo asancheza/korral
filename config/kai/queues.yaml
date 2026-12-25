@@ -1,0 +1,38 @@
+# Dos equipos con la mitad garantizada y sin tope: lo que uno no usa se presta.
+# ${GPUS} y ${CPUS} son la mitad del clúster; las pone el benchmark.
+apiVersion: scheduling.run.ai/v2
+kind: Queue
+metadata: {name: teams}
+spec:
+  resources:
+    gpu: {quota: -1, limit: -1, overQuotaWeight: 1}
+    cpu: {quota: -1, limit: -1, overQuotaWeight: 1}
+    memory: {quota: -1, limit: -1, overQuotaWeight: 1}
+---
+apiVersion: scheduling.run.ai/v2
+kind: Queue
+metadata: {name: research}
+spec:
+  parentQueue: teams
+  resources:
+    gpu: {quota: ${GPUS}, limit: -1, overQuotaWeight: 1}
+    cpu: {quota: ${CPUS}000, limit: -1, overQuotaWeight: 1}
+    memory: {quota: -1, limit: -1, overQuotaWeight: 1}
+---
+apiVersion: scheduling.run.ai/v2
+kind: Queue
+metadata: {name: product}
+spec:
+  parentQueue: teams
+  resources:
+    gpu: {quota: ${GPUS}, limit: -1, overQuotaWeight: 1}
+    cpu: {quota: ${CPUS}000, limit: -1, overQuotaWeight: 1}
+    memory: {quota: -1, limit: -1, overQuotaWeight: 1}
+---
+apiVersion: kai.scheduler/v1alpha1
+kind: Topology
+metadata: {name: racks}
+spec:
+  levels:
+    - nodeLabel: topology.kubernetes.io/rack
+    - nodeLabel: kubernetes.io/hostname
