@@ -158,7 +158,7 @@ func TestAnnotationPolicy(t *testing.T) {
 
 	cfg, err := clientcmd.BuildConfigFromFlags("", root+".kwok/kubeconfig")
 	e.must(err)
-	cfg.Impersonate = rest.ImpersonationConfig{UserName: "system:serviceaccount:gpumend:gpumend", Groups: []string{"system:masters"}}
+	cfg.Impersonate = rest.ImpersonationConfig{UserName: "system:serviceaccount:gpumend-system:gpumend-operator", Groups: []string{"system:masters"}}
 	repair, err := kubernetes.NewForConfig(cfg)
 	e.must(err)
 	e.must(create(repair, "recreated", mark))

@@ -476,7 +476,8 @@ standard `activeDeadlineSeconds`; the grace period is added to it.
 
 ### Node health
 
-The plugin reads a node label, by default the one set by GPUMend:
+The plugin reads a node label, by default the one set by
+[GPUMend](https://github.com/asancheza/gpumend):
 `gpumend.io/health` = `healthy`, `suspect`, or `failed`. No label means healthy, so
 nothing changes without GPUMend. Any tool that labels nodes works.
 
@@ -490,7 +491,12 @@ nothing changes without GPUMend. Any tool that labels nodes works.
 `recoveredPriority` is off by default because **anyone who can write that annotation
 can jump the queue**. Before enabling it, apply
 `config/policies/recovered-annotation.yaml`, which restricts the annotation to one
-service account, and adjust the account name to yours.
+service account. It names the account of GPUMend; change it if you use another tool.
+
+`hack/repair-demo.sh` runs both projects in kind. A job loses a GPU, GPUMend isolates
+the node and recreates the job, and Korral places the whole job on other nodes ahead
+of one that had waited longer. The GPUs, the error, and the repair are simulated.
+[CI runs it](.github/workflows/repair-demo.yaml) against a fixed commit of GPUMend.
 
 ### Power per rack
 
