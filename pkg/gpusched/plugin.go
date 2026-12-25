@@ -31,6 +31,7 @@ type Plugin struct {
 	teamsByNS   map[string]*Team
 	queue       *fairQueue
 	reservation *reservations
+	jobs        *jobTracker
 }
 
 var (
@@ -57,6 +58,7 @@ func New(ctx context.Context, obj runtime.Object, h fwk.Handle) (fwk.Plugin, err
 	}
 	pl := newPlugin(args, h, klog.FromContext(ctx).WithName(Name))
 
+	registerMetrics()
 	informers := h.SharedInformerFactory()
 	if _, err := informers.Core().V1().Pods().Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
 		UpdateFunc: func(_, obj any) {
@@ -69,6 +71,7 @@ func New(ctx context.Context, obj runtime.Object, h fwk.Handle) (fwk.Plugin, err
 		DeleteFunc: func(obj any) {
 			if pod, ok := deleted[*v1.Pod](obj); ok {
 				pl.queue.forget(podKey(pod))
+				pl.jobs.forget(podKey(pod))
 			}
 		},
 	}); err != nil {
@@ -79,7 +82,8 @@ func New(ctx context.Context, obj runtime.Object, h fwk.Handle) (fwk.Plugin, err
 			if pg, ok := deleted[*schedulingv1beta1.PodGroup](obj); ok {
 				key := groupKey(pg.Namespace, pg.Name)
 				pl.queue.forget(key)
-				pl.reservation.release(key, "gang borrado")
+				pl.reservation.release(key, outcomeDeleted)
+				pl.jobs.forget(key)
 			}
 		},
 	}); err != nil {
@@ -102,6 +106,7 @@ func newPlugin(args *Args, h fwk.Handle, logger klog.Logger) *Plugin {
 		}
 	}
 	pl.queue = newFairQueue()
+	pl.jobs = newJobTracker()
 	pl.reservation = newReservations(args.ReservationTTL.Duration, logger, func(pods map[string]*v1.Pod) {
 		h.Activate(logger, pods)
 	})
@@ -136,10 +141,11 @@ func (pl *Plugin) EventsToRegister(context.Context) ([]fwk.ClusterEventWithHint,
 
 // PostBind es el único punto que solo se ejecuta con decisiones reales: Reserve
 // también corre en las simulaciones de placements y de preemption.
-func (pl *Plugin) PostBind(_ context.Context, _ fwk.CycleState, pod *v1.Pod, _ string) {
+func (pl *Plugin) PostBind(_ context.Context, _ fwk.CycleState, pod *v1.Pod, node string) {
 	key := entityKey(pod)
 	pl.queue.admitted(key)
-	pl.reservation.release(key, "gang planificado")
+	pl.recordBound(pod, node)
+	pl.reservation.release(key, outcomeScheduled)
 }
 
 func podKey(pod *v1.Pod) string { return "pod/" + string(pod.UID) }

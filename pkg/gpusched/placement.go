@@ -94,7 +94,9 @@ func (pl *Plugin) GeneratePlacements(_ context.Context, _ fwk.PodGroupCycleState
 		return nil, fwk.AsStatus(err)
 	}
 	var out []*fwk.Placement
+	why := reasonQuota
 	if withinQuota {
+		why = reasonOther
 		opts := planner.Options{SingleRack: required}
 		if !required {
 			opts.Limit = pl.args.MaxPlacements
@@ -107,11 +109,21 @@ func (pl *Plugin) GeneratePlacements(_ context.Context, _ fwk.PodGroupCycleState
 			out = append(out, p)
 		}
 		if len(out) == 0 {
-			pl.maybeReserve(key, group.CreationTimestamp.Time, priority(pods[0]), inventory, gang, required)
+			why = gangReason(inventory, gang, required)
+			pl.maybeReserve(key, pl.teamLabel(group.Namespace), group.CreationTimestamp.Time, priority(pods[0]), inventory, gang, required)
 		}
 	} else {
-		pl.reservation.release(key, "gang bloqueado por cuota")
+		pl.reservation.release(key, outcomeQuota)
 	}
+	// Con pods ya colocados es un gang que recupera alguno, no uno nuevo.
+	job := trackedJob{team: pl.teamLabel(group.Namespace), created: group.CreationTimestamp.Time, min: gang.Min}
+	if groupState.ScheduledPodsCount() > 0 {
+		job.placed, job.min = true, 0
+	}
+	pl.jobs.attempt(key, job, why, func() bool {
+		_, err := pl.handle.SharedInformerFactory().Scheduling().V1beta1().PodGroups().Lister().PodGroups(group.Namespace).Get(group.Name)
+		return err == nil
+	})
 
 	// Aunque ya se sepa que no cabe, el rechazo tiene que salir de Filter: si
 	// ningún pod llega a PreFilter, el PodGroupPostFilter de DynamicResources
@@ -186,7 +198,7 @@ func (pl *Plugin) gangWithinQuota(namespace string, gang planner.Gang) (bool, er
 	return used <= *team.GPULimit, nil
 }
 
-func (pl *Plugin) maybeReserve(key string, created time.Time, prio int32, inventory []planner.Node, gang planner.Gang, required bool) {
+func (pl *Plugin) maybeReserve(key, team string, created time.Time, prio int32, inventory []planner.Node, gang planner.Gang, required bool) {
 	if pl.args.ReserveAfter.Duration == 0 || now().Sub(created) < pl.args.ReserveAfter.Duration {
 		return
 	}
@@ -200,7 +212,7 @@ func (pl *Plugin) maybeReserve(key string, created time.Time, prio int32, invent
 		if usable == held.Len() {
 			return
 		}
-		pl.reservation.release(key, "un nodo reservado ya no sirve")
+		pl.reservation.release(key, outcomeNodeLost)
 	}
 	if !pl.reservation.canReserve(key, prio) {
 		return
@@ -210,7 +222,7 @@ func (pl *Plugin) maybeReserve(key string, created time.Time, prio int32, invent
 		if pl.args.Backfill {
 			until = pl.freeAt(key, sets.New(nodes...))
 		}
-		pl.reservation.reserve(key, prio, nodes, until)
+		pl.reservation.reserve(key, team, prio, nodes, until)
 	}
 }
 

@@ -12,8 +12,12 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/component-base/metrics/legacyregistry"
+	"k8s.io/component-base/metrics/testutil"
 	"k8s.io/klog/v2"
 	fwk "k8s.io/kube-scheduler/framework"
+
+	"gpu-scheduler/pkg/planner"
 )
 
 func TestParseArgs(t *testing.T) {
@@ -106,7 +110,7 @@ func TestReservas(t *testing.T) {
 			woken = append(woken, p.Name)
 		}
 	})
-	r.reserve("gang/ns/g", 5, []string{"n1"}, time.Time{})
+	r.reserve("gang/ns/g", "t", 5, []string{"n1"}, time.Time{})
 
 	if _, blocked := r.blocks(testPod("igual", 5), "n1"); !blocked {
 		t.Error("un pod de igual prioridad debe respetar la reserva")
@@ -160,7 +164,7 @@ func TestBackfill(t *testing.T) {
 	defer func() { now = time.Now }()
 
 	r := newReservations(time.Hour, klog.Background(), func(map[string]*v1.Pod) {})
-	r.reserve("gang/ns/g", 5, []string{"n1"}, clock.Add(60*time.Second))
+	r.reserve("gang/ns/g", "t", 5, []string{"n1"}, clock.Add(60*time.Second))
 	enters := func(p *v1.Pod) bool { _, blocked := r.blocks(p, "n1"); return !blocked }
 
 	if !enters(deadline(testPod("justo", 5), 50, 10)) {
@@ -195,5 +199,66 @@ func TestLongestPod(t *testing.T) {
 	}
 	if got := longestPod([]*v1.Pod{short, none, long}); got != none {
 		t.Errorf("elegido %s: basta un pod sin duración para no hacer backfill", got.Name)
+	}
+}
+
+func TestMetricasDeTrabajos(t *testing.T) {
+	registerMetrics()
+	clock := time.Now()
+	now = func() time.Time { return clock }
+	defer func() { now = time.Now }()
+	exists, gone := func() bool { return true }, func() bool { return false }
+
+	jobs := newJobTracker()
+	g := trackedJob{team: "metricas", created: clock.Add(-3 * time.Second), min: 3}
+	jobs.attempt("gang/ns/g", g, reasonQuota, exists)
+	jobs.attempt("gang/ns/g", g, reasonGPUs, exists)
+	jobs.attempt("gang/ns/borrado", g, reasonGPUs, gone)
+	jobs.attempt("pod/1", trackedJob{team: "metricas"}, reasonGPUs, exists)
+	jobs.forget("pod/1")
+	expect := func(when, want string, names ...string) {
+		t.Helper()
+		if err := testutil.GatherAndCompare(legacyregistry.DefaultGatherer, strings.NewReader(want), names...); err != nil {
+			t.Errorf("%s: %v", when, err)
+		}
+	}
+	expect("esperando", `
+# HELP korral_waiting_jobs [ALPHA] GPU jobs tried and not placed yet, by what blocked the last attempt.
+# TYPE korral_waiting_jobs gauge
+korral_waiting_jobs{reason="gpus",team="metricas"} 1
+korral_waiting_jobs{reason="quota",team="metricas"} 0
+`, "korral_waiting_jobs")
+
+	// El lanzador sin GPU no cuenta como arranque ni como rack, y un cuarto pod
+	// no vuelve a contar el gang.
+	jobs.bound("gang/ns/g", "", true)
+	for _, rack := range []string{"r1", "r2", "r3"} {
+		jobs.bound("gang/ns/g", rack, true)
+	}
+	for _, m := range []struct {
+		name string
+		sum  float64
+	}{{"korral_job_wait_seconds", 3}, {"korral_gang_racks", 2}} {
+		h, err := testutil.GetHistogramVecFromGatherer(legacyregistry.DefaultGatherer, m.name, map[string]string{"team": "metricas"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.GetAggregatedSampleCount() != 1 || h.GetAggregatedSampleSum() != m.sum {
+			t.Errorf("%s: %d muestras que suman %v, se esperaba una de %v", m.name, h.GetAggregatedSampleCount(), h.GetAggregatedSampleSum(), m.sum)
+		}
+	}
+}
+
+func TestGangReason(t *testing.T) {
+	nodes := []planner.Node{{Name: "a", Rack: "r1", Free: 8, Capacity: 8}, {Name: "b", Rack: "r2", Free: 8, Capacity: 8}}
+	two := planner.Gang{Requests: []int64{8, 8}, Min: 2}
+	if got := gangReason(nodes, two, false); got != reasonReservation {
+		t.Errorf("cabe sin contar la reserva: %s", got)
+	}
+	if got := gangReason(nodes, two, true); got != reasonRack {
+		t.Errorf("solo falla por exigir un rack: %s", got)
+	}
+	if got := gangReason(nodes[:1], two, true); got != reasonGPUs {
+		t.Errorf("no hay GPUs: %s", got)
 	}
 }

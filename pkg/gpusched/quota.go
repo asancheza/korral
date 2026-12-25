@@ -70,6 +70,12 @@ func (pl *Plugin) PreFilter(_ context.Context, state fwk.CycleState, pod *v1.Pod
 		}
 		s.used = used
 	}
+	if pod.Spec.SchedulingGroup == nil {
+		limit := s.team.GPULimit
+		if err := pl.trackPod(pod, s.request, limit == nil || s.used+s.request <= *limit); err != nil {
+			return nil, fwk.AsStatus(err)
+		}
+	}
 	state.Write(filterStateKey, s)
 	return nil, nil
 }

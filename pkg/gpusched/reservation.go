@@ -26,8 +26,21 @@ type reservations struct {
 	cooldown map[string]time.Time
 }
 
+// outcome es por qué acaba una reserva; también es una etiqueta de métrica.
+type outcome string
+
+const (
+	outcomeScheduled outcome = "scheduled"
+	outcomeExpired   outcome = "expired"
+	outcomeReplaced  outcome = "replaced"
+	outcomeDeleted   outcome = "deleted"
+	outcomeQuota     outcome = "quota"
+	outcomeNodeLost  outcome = "node_lost"
+)
+
 type reservation struct {
 	owner    string
+	team     string
 	priority int32
 	nodes    sets.Set[string]
 	timer    *time.Timer
@@ -44,20 +57,41 @@ func newReservations(ttl time.Duration, logger klog.Logger, activate func(map[st
 	return &reservations{ttl: ttl, logger: logger, activate: activate, cooldown: map[string]time.Time{}}
 }
 
-// blocks indica si el nodo está retenido para otro. Un pod de mayor prioridad
-// que el dueño ignora la reserva.
+// blocks indica si el nodo está retenido para otro y apunta el pod para
+// despertarlo al liberarlo. Un pod de mayor prioridad que el dueño ignora la
+// reserva, y uno que acaba a tiempo aprovecha el hueco.
 func (r *reservations) blocks(pod *v1.Pod, node string) (string, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if !r.held(pod, node) {
+		return "", false
+	}
+	r.active.blocked[pod.Namespace+"/"+pod.Name] = pod
+	return r.active.owner, true
+}
+
+// holds es blocks sin apuntar el pod.
+func (r *reservations) holds(pod *v1.Pod, node string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.held(pod, node)
+}
+
+func (r *reservations) held(pod *v1.Pod, node string) bool {
 	a := r.active
 	if a == nil || !a.nodes.Has(node) || a.owner == entityKey(pod) || priority(pod) > a.priority {
-		return "", false
+		return false
 	}
-	if d, ok := maxDuration(pod); ok && !now().Add(d).After(a.until) {
-		return "", false
-	}
-	a.blocked[pod.Namespace+"/"+pod.Name] = pod
-	return a.owner, true
+	d, ok := maxDuration(pod)
+	return !ok || now().Add(d).After(a.until)
+}
+
+// heldForOther indica si el pod ha entrado por backfill.
+func (r *reservations) heldForOther(pod *v1.Pod, node string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a := r.active
+	return a != nil && a.nodes.Has(node) && a.owner != entityKey(pod) && priority(pod) <= a.priority
 }
 
 // canReserve indica si el gang puede reservar ahora.
@@ -83,17 +117,20 @@ func (r *reservations) refresh(freeAt func(owner string, nodes sets.Set[string])
 	}
 }
 
-func (r *reservations) reserve(owner string, priority int32, nodes []string, until time.Time) {
+func (r *reservations) reserve(owner, team string, priority int32, nodes []string, until time.Time) {
 	r.mu.Lock()
-	blocked := r.clear("sustituida por otra de mayor prioridad")
+	blocked := r.clear(outcomeReplaced)
 	r.active = &reservation{
 		owner:    owner,
+		team:     team,
 		priority: priority,
 		nodes:    sets.New(nodes...),
 		until:    until,
 		timer:    time.AfterFunc(r.ttl, func() { r.expire(owner) }),
 		blocked:  map[string]*v1.Pod{},
 	}
+	reservationsActive.WithLabelValues(team).Set(1)
+	reservedNodes.Set(float64(len(nodes)))
 	r.logger.Info("Reserva creada", "gang", owner, "nodos", nodes, "ttl", r.ttl, "backfillHasta", until)
 	r.mu.Unlock()
 	r.wake(blocked)
@@ -109,11 +146,11 @@ func (r *reservations) nodesFor(owner string) sets.Set[string] {
 	return r.active.nodes
 }
 
-func (r *reservations) release(owner, reason string) {
+func (r *reservations) release(owner string, why outcome) {
 	r.mu.Lock()
 	var blocked map[string]*v1.Pod
 	if r.active != nil && r.active.owner == owner {
-		blocked = r.clear(reason)
+		blocked = r.clear(why)
 	}
 	r.mu.Unlock()
 	r.wake(blocked)
@@ -130,17 +167,20 @@ func (r *reservations) expire(owner string) {
 	}
 	r.cooldown[owner] = t.Add(r.ttl)
 	r.mu.Unlock()
-	r.release(owner, "caducada")
+	r.release(owner, outcomeExpired)
 }
 
-func (r *reservations) clear(reason string) map[string]*v1.Pod {
+func (r *reservations) clear(why outcome) map[string]*v1.Pod {
 	if r.active == nil {
 		return nil
 	}
 	a := r.active
 	a.timer.Stop()
 	r.active = nil
-	r.logger.Info("Reserva liberada", "gang", a.owner, "motivo", reason, "podsBloqueados", len(a.blocked))
+	reservationsActive.WithLabelValues(a.team).Set(0)
+	reservedNodes.Set(0)
+	reservationsTotal.WithLabelValues(string(why)).Inc()
+	r.logger.Info("Reserva liberada", "gang", a.owner, "motivo", why, "podsBloqueados", len(a.blocked))
 	return a.blocked
 }
 
