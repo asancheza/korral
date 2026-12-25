@@ -5,7 +5,7 @@
 An out-of-tree plugin for the Kubernetes scheduler framework that places GPU
 training jobs: whole gangs, racks, per-team quotas, and reservations against
 starvation. It is an MVP tested with a real API server and **simulated nodes**;
-it has not run on physical GPUs.
+it has not run on physical GPUs. [Install it with Helm](#install).
 
 ## What it adds to Kubernetes 1.37
 
@@ -367,6 +367,64 @@ their duration.
 - The configurations were written by Korral's author from each project's
   documentation. Someone who knows them well could get more out of them.
 
+## Install
+
+On a Kubernetes 1.37 cluster whose API server runs with
+`--feature-gates=GenericWorkload=true,TopologyAwareWorkloadScheduling=true` and
+`--runtime-config=scheduling.k8s.io/v1beta1=true`:
+
+```sh
+helm install korral oci://ghcr.io/asancheza/charts/korral --version 0.1.0 \
+  -n korral --create-namespace
+```
+
+Managed clusters often do not let you enable alpha gates. To try it locally,
+`kind create cluster --config hack/kind.yaml` (kind v0.33.0) followed by
+`hack/smoke.sh` creates a suitable cluster, declares fake GPUs, installs the chart,
+and checks it. CI does the same on every change.
+
+Korral runs as a second scheduler, with two replicas and leader election. Pods opt
+in with `schedulerName`, and gangs also need a `PodGroup`:
+
+```yaml
+apiVersion: scheduling.k8s.io/v1beta1
+kind: PodGroup
+metadata: {name: train}
+spec: {schedulingPolicy: {gang: {minCount: 4}}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: train}
+spec:
+  parallelism: 4
+  completions: 4
+  template:
+    spec:
+      schedulerName: korral
+      schedulingGroup: {podGroupName: train}
+      restartPolicy: Never
+      containers:
+        - name: train
+          image: my-training-image
+          resources: {limits: {nvidia.com/gpu: 8}}
+```
+
+- **Send every GPU pod through Korral.** If another scheduler also places pods on
+  those GPUs, quotas and reservations are not guaranteed.
+- **Label the nodes** with `topology.kubernetes.io/rack` through the API or your cloud
+  controller. The kubelet refuses that label in `--node-labels` and does not start.
+- Teams, reservations, health, and power go in `pluginArgs` in
+  [values.yaml](charts/korral/values.yaml); the fields are the ones in
+  [config/plugin.yaml](config/plugin.yaml). `health.recoveredPriority: true` also
+  installs the policy that protects its annotation.
+- `serviceMonitor.enabled` and `dashboard.enabled` add Prometheus scraping and a
+  [Grafana dashboard](charts/korral/dashboards/korral.json). Bind the
+  `korral-korral-metrics-reader` ClusterRole to the account Prometheus uses. The
+  dashboard queries have not been checked against a live Grafana yet.
+
+Each [release](https://github.com/asancheza/korral/releases) also has Linux
+binaries for amd64 and arm64.
+
 ## How it works
 
 - `pkg/planner`: a pure planner with no Kubernetes dependencies. It proposes the
@@ -477,6 +535,8 @@ measured from creation, so a restart does not shorten them; counters start at ze
 - Changing the teams requires a restart.
 
 ## Usage
+
+This section builds from source and runs the tests and benchmarks.
 
 Requires Go 1.26 or later, Docker, and `kwok`/`kwokctl` v0.8.0 in `bin/`
 ([downloads](https://github.com/kubernetes-sigs/kwok/releases/tag/v0.8.0)).

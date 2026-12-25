@@ -80,18 +80,20 @@
         <div><strong>56%</strong><p>of gangs that fit in one rack stay in one. Tuned Kubernetes keeps 8%, Volcano 73%</p></div>
         <div><strong>20%</strong><p>of GPUs for a team that arrives late and should get half. Kueue and Volcano share evenly. The current version gives it 41%</p></div>
       </div>
-      <div class="table-wrap" tabindex="0" role="region" aria-label="Benchmark results"><table class="results">
-        <thead><tr><th scope="col">Metric</th><th scope="col">Kubernetes, packed</th><th scope="col">Korral</th><th scope="col">Kueue</th><th scope="col">Volcano</th></tr></thead>
-        <tbody><tr><th scope="row">Useful utilization</th><td>88.5%</td><td class="ours">88.5%</td><td>81.7%</td><td>86.3%</td></tr><tr><th scope="row">Gangs in a single rack*</th><td>8%</td><td class="ours">56%</td><td>62%</td><td>73%</td></tr><tr><th scope="row">Mean wait</th><td>8.5 s</td><td class="ours">7.9 s</td><td>13.8 s</td><td>14.1 s</td></tr><tr><th scope="row">Max wait</th><td>151 s</td><td class="ours">159 s</td><td>137 s</td><td>128 s</td></tr><tr><th scope="row">Mean wait, 64+ GPU jobs</th><td>46.2 s</td><td class="ours">49.5 s</td><td>60.9 s</td><td>48.8 s</td></tr><tr><th scope="row">GPUs for first / late team&dagger;</th><td>57 / 41%</td><td class="ours">78 / 20%</td><td>43 / 43%</td><td>47 / 47%</td></tr><tr><th scope="row">Pods placed per second&Dagger;</th><td>261</td><td class="ours">198</td><td>318</td><td>123</td></tr></tbody>
-      </table></div>
-      <p class="fine">* Of multi-pod jobs small enough to fit in one rack, with one rack preferred. &dagger; Separate test: two teams with equal shares, both with jobs queued. &Dagger; Separate test: 1000 nodes and 6000 pods. Korral runs here without reservations. Volcano v1.16.1 does not declare support for Kubernetes 1.37. Ranges per seed, a lighter load, required racks, and raw data are in the <a href="https://github.com/asancheza/korral#results">README</a>.</p>
-      <h3 style="margin-top:48px">Against KAI and YuniKorn</h3>
-      <p class="muted">A second campaign with KAI Scheduler v0.22.0 and Apache YuniKorn v1.10.0. The workload is the same and the references were run again, so compare within this table, not with the one above. KAI matches or beats Korral on most metrics; Korral has the shorter mean wait and places more pods per second.</p>
-      <div class="table-wrap" tabindex="0" role="region" aria-label="Benchmark results against KAI and YuniKorn"><table class="results">
-        <thead><tr><th scope="col">Metric</th><th scope="col">Kubernetes, packed</th><th scope="col">Korral</th><th scope="col">KAI</th><th scope="col">YuniKorn, soft</th></tr></thead>
-        <tbody><tr><th scope="row">Useful utilization</th><td>88.7%</td><td class="ours">88.2%</td><td>89.2%</td><td>50.5%</td></tr><tr><th scope="row">Gangs in a single rack*</th><td>5%</td><td class="ours">57%</td><td>54%</td><td>23%</td></tr><tr><th scope="row">Mean wait</th><td>8.0 s</td><td class="ours">7.6 s</td><td>11.7 s</td><td>66.8 s&sect;</td></tr><tr><th scope="row">Max wait</th><td>139 s</td><td class="ours">163 s</td><td>123 s</td><td>180 s&sect;</td></tr><tr><th scope="row">Mean wait, 64+ GPU jobs</th><td>48.9 s</td><td class="ours">47.2 s</td><td>46.1 s</td><td>111.3 s&sect;</td></tr><tr><th scope="row">Unfinished jobs, of 400</th><td>0</td><td class="ours">0</td><td>0</td><td>78</td></tr><tr><th scope="row">GPUs for first / late team&dagger;</th><td>47 / 51%</td><td class="ours">78 / 20%</td><td>47 / 47%</td><td>50 / 50%&para;</td></tr><tr><th scope="row">Pods placed per second&Dagger;</th><td>255</td><td class="ours">199</td><td>163</td><td>152&para;</td></tr></tbody>
-      </table></div>
-      <p class="fine">YuniKorn is shown in its best configuration for this workload: soft gangs with a 20 s timeout. With its defaults it left 196 of 400 jobs unfinished, because partly placed gangs held the GPUs and its 15-minute timeout is longer than these time-compressed runs. &sect; Unfinished jobs count only the time waited until the cutoff, so real waits are longer. &para; Measured with hard gangs and a 100 ms interval. KAI ran without consolidation or reclaim. Neither one declares support for Kubernetes 1.37.</p>
+      <div class="charts">
+        <table class="bars"><caption>Mean wait <span>lower is better</span></caption><tbody><tr><th scope="row">Kubernetes, packed</th><td><i style="width:43.4%"></i>8.5 s</td></tr><tr class="ours"><th scope="row">Korral</th><td><i style="width:40.3%"></i>7.9 s</td></tr><tr><th scope="row">Kueue</th><td><i style="width:70.5%"></i>13.8 s</td></tr><tr><th scope="row">Volcano</th><td><i style="width:72.0%"></i>14.1 s</td></tr></tbody></table>
+        <table class="bars"><caption>Longest wait <span>lower is better</span></caption><tbody><tr><th scope="row">Kubernetes, packed</th><td><i style="width:68.4%"></i>151 s</td></tr><tr class="ours"><th scope="row">Korral</th><td><i style="width:72.0%"></i>159 s</td></tr><tr><th scope="row">Kueue</th><td><i style="width:62.0%"></i>137 s</td></tr><tr><th scope="row">Volcano</th><td><i style="width:58.0%"></i>128 s</td></tr></tbody></table>
+        <table class="bars"><caption>Useful utilization <span>higher is better</span></caption><tbody><tr><th scope="row">Kubernetes, packed</th><td><i style="width:63.7%"></i>88.5%</td></tr><tr class="ours"><th scope="row">Korral</th><td><i style="width:63.7%"></i>88.5%</td></tr><tr><th scope="row">Kueue</th><td><i style="width:58.8%"></i>81.7%</td></tr><tr><th scope="row">Volcano</th><td><i style="width:62.1%"></i>86.3%</td></tr></tbody></table>
+        <table class="bars"><caption>Gangs in a single rack* <span>higher is better</span></caption><tbody><tr><th scope="row">Kubernetes, packed</th><td><i style="width:5.8%"></i>8%</td></tr><tr class="ours"><th scope="row">Korral</th><td><i style="width:40.3%"></i>56%</td></tr><tr><th scope="row">Kueue</th><td><i style="width:44.6%"></i>62%</td></tr><tr><th scope="row">Volcano</th><td><i style="width:52.6%"></i>73%</td></tr></tbody></table>
+        <table class="bars"><caption>GPUs for the team that arrives late&dagger; <span>half is fair</span></caption><tbody><tr><th scope="row">Kubernetes, packed</th><td><i style="width:59.0%"></i>41%</td></tr><tr class="ours"><th scope="row">Korral</th><td><i style="width:28.8%"></i>20%</td></tr><tr><th scope="row">Kueue</th><td><i style="width:61.9%"></i>43%</td></tr><tr><th scope="row">Volcano</th><td><i style="width:67.7%"></i>47%</td></tr></tbody></table>
+        <table class="bars"><caption>Pods placed per second&Dagger; <span>higher is better</span></caption><tbody><tr><th scope="row">Kubernetes, packed</th><td><i style="width:59.1%"></i>261</td></tr><tr class="ours"><th scope="row">Korral</th><td><i style="width:44.8%"></i>198</td></tr><tr><th scope="row">Kueue</th><td><i style="width:72.0%"></i>318</td></tr><tr><th scope="row">Volcano</th><td><i style="width:27.8%"></i>123</td></tr></tbody></table>
+      </div>
+      <p class="fine">* Of multi-pod jobs small enough to fit in one rack, with one rack preferred. &dagger; Separate test: two teams with equal shares, both with jobs queued. &Dagger; Separate test: 1000 nodes and 6000 pods. Korral runs here without reservations. Volcano v1.16.1 does not declare support for Kubernetes 1.37. Every table, ranges per seed, a lighter load, required racks, and raw data are in the <a href="https://github.com/asancheza/korral#results">README</a>.</p>
+      <div class="choose">
+        <div><h3>Try Korral if</h3><ul><li>you run gangs that should share a rack, but may spread out if none has room</li><li>the average wait matters more to you than the longest one</li><li>you want to stay on the Kubernetes scheduler and its PodGroups</li><li>you can enable alpha feature gates on Kubernetes 1.37</li></ul></div>
+        <div><h3>Pick something else if</h3><ul><li>teams must share evenly: Kueue, Volcano, and KAI do it better</li><li>this is for production: Korral has not run on physical GPUs</li><li>the longest wait matters most: in a separate campaign KAI nearly matched Korral on racks (54% against 57%) and cut the longest wait to 123 s against 163 s, though its mean wait was 11.7 s against 7.6 s</li></ul></div>
+      </div>
+      <p class="fine">The <a href="https://github.com/asancheza/korral#kai-and-yunikorn">README</a> has the full KAI and YuniKorn tables. KAI ran without consolidation or reclaim, and does not declare support for Kubernetes 1.37.</p>
       <h3 style="margin-top:48px">What backfill gives back</h3>
       <p class="muted">A third campaign compares the current Korral with itself. Reservations stop large jobs from waiting forever, but the held nodes sit idle. Backfill recovers most of that lost utilization, though not all of it.</p>
       <div class="table-wrap" tabindex="0" role="region" aria-label="Benchmark results for reservations and backfill"><table class="results">
@@ -103,19 +105,27 @@
     <section id="start" class="product-section" aria-labelledby="start-title">
       <div class="install">
         <div>
-          <div class="eyebrow">Build from source</div>
-          <h2 id="start-title">Clone. Test.<br>Build.</h2>
-          <p class="muted">Needs Go 1.26 or later. These steps run the unit tests and build the scheduler without a cluster.</p>
+          <div class="eyebrow">Helm chart, v0.1.0</div>
+          <h2 id="start-title">Install it<br>with Helm.</h2>
+          <p class="muted">Needs Kubernetes 1.37. Korral runs next to the default scheduler, and only places the pods that ask for it.</p>
         </div>
         <div>
           <div class="command-row">
-            <pre><code id="start-command">git clone https://github.com/asancheza/korral.git
-cd korral
-go test ./pkg/...
-go build -o bin/gpu-scheduler ./cmd/gpu-scheduler</code></pre>
+            <pre><code id="start-command">helm install korral \
+  oci://ghcr.io/asancheza/charts/korral \
+  --version 0.1.0 \
+  -n korral --create-namespace</code></pre>
             <button class="install-copy" type="button" data-copy="start-command" hidden>Copy commands</button>
           </div>
           <p class="notice"><strong>Off by default in Kubernetes.</strong> Korral needs the <code>GenericWorkload</code> (beta) and <code>TopologyAwareWorkloadScheduling</code> (alpha) feature gates.</p>
+          <details>
+            <summary>Try it on your laptop</summary>
+            <p>With kind v0.33.0, <code>hack/kind.yaml</code> creates a cluster with the gates on, and <code>hack/smoke.sh</code> declares fake GPUs, installs the chart, and checks it.</p>
+          </details>
+          <details>
+            <summary>Send a job to it</summary>
+            <p>Set <code>schedulerName: korral</code> in the pods and add a <code>PodGroup</code> for gangs. The <a href="https://github.com/asancheza/korral#install">README</a> has a complete example.</p>
+          </details>
           <details>
             <summary>Run it against a simulated cluster</summary>
             <p>With Docker and KWOK v0.8.0, <code>hack/cluster.sh up</code> starts a Kubernetes 1.37.4 API server with simulated nodes. The <a href="https://github.com/asancheza/korral#usage">README</a> covers the end-to-end tests and the benchmark, and <a href="https://github.com/asancheza/korral/blob/main/config/plugin.yaml">plugin.yaml</a> shows teams, weights, limits, and reservations.</p>
