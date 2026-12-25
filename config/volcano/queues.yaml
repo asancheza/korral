@@ -1,0 +1,10 @@
+# Dos equipos con el mismo peso y sin tope.
+apiVersion: scheduling.volcano.sh/v1beta1
+kind: Queue
+metadata: {name: research}
+spec: {weight: 1}
+---
+apiVersion: scheduling.volcano.sh/v1beta1
+kind: Queue
+metadata: {name: product}
+spec: {weight: 1}

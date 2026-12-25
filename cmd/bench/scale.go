@@ -39,16 +39,33 @@ func scaleAll(ctx context.Context, kubeconfig, out string, vs []variant, nodes, 
 		if err := c.CreateNodes(ctx, nodes/perRack, perRack, gpusPerNode); err != nil {
 			return err
 		}
+		c.System = v.system
+		dir := filepath.Join(out, "logs", "scale-"+v.name)
+		var kueue *harness.Scheduler
+		if v.system == harness.Kueue {
+			// Sus webhooks tienen que ver la creación de los pods: arranca antes,
+			// con las colas retenidas.
+			if kueue, err = c.StartKueue(ctx, ".", dir, true); err != nil {
+				return err
+			}
+		}
 		errs := make([]error, gangs)
 		workqueue.ParallelizeUntil(ctx, 16, gangs, func(i int) {
 			errs[i] = c.CreateJob(ctx, harness.Job{
 				Name: fmt.Sprintf("g%05d", i), Namespace: harness.Namespaces[i%2], Pods: 4, GPUs: 1, SameRack: v.rackConstraint,
 			})
 		})
-		if err := errors.Join(errs...); err != nil {
+		err := errors.Join(errs...)
+		if err == nil && kueue != nil {
+			err = c.WaitKueueWorkloads(ctx, gangs)
+		}
+		if err != nil {
+			if kueue != nil {
+				kueue.Stop()
+			}
 			return err
 		}
-		res, err := scaleOne(ctx, c, v, out, nodes, gangs*4)
+		res, err := scaleOne(ctx, c, v, kueue, dir, nodes, gangs*4)
 		if err != nil {
 			return fmt.Errorf("%s: %w", v.name, err)
 		}
@@ -61,15 +78,22 @@ func scaleAll(ctx context.Context, kubeconfig, out string, vs []variant, nodes, 
 	return c.Reset(ctx)
 }
 
-func scaleOne(ctx context.Context, c *harness.Cluster, v variant, out string, nodes, pods int) (*scaleResult, error) {
-	sched, err := c.StartScheduler("bin/gpu-scheduler", v.config, filepath.Join(out, "logs", "scale-"+v.name), v.gates, v.args)
+func scaleOne(ctx context.Context, c *harness.Cluster, v variant, kueue *harness.Scheduler, dir string, nodes, pods int) (*scaleResult, error) {
+	sched, begin := kueue, time.Now()
+	var err error
+	if kueue != nil {
+		err = c.ReleaseKueue(ctx)
+	} else if sched, err = start(ctx, c, v, dir); err == nil {
+		begin = sched.Started
+	}
+	if sched != nil {
+		defer sched.Stop()
+	}
 	if err != nil {
 		return nil, err
 	}
-	defer sched.Stop()
-	start := time.Now()
 	for pending := pods; pending > 0; {
-		if time.Since(start) > 15*time.Minute || !sched.Alive() {
+		if time.Since(begin) > 15*time.Minute || !sched.Alive() {
 			return nil, fmt.Errorf("%d pods sin colocar", pending)
 		}
 		time.Sleep(250 * time.Millisecond)
@@ -82,7 +106,7 @@ func scaleOne(ctx context.Context, c *harness.Cluster, v variant, out string, no
 			pending += len(l.Items)
 		}
 	}
-	secs := time.Since(start).Seconds()
+	secs := time.Since(begin).Seconds()
 	sched.Stop()
 	return &scaleResult{
 		Variant: v.name, Nodes: nodes, Pods: pods, Seconds: secs,

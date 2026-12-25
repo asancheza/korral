@@ -20,7 +20,10 @@ import (
 )
 
 type variant struct {
+	// config es la de kube-scheduler; en Volcano, la de su scheduler. Kueue usa
+	// siempre config/packed.yaml.
 	name, config, gates string
+	system              harness.System
 	args                map[string]any
 	// rackConstraint exige un rack a los gangs que caben en uno: es la única
 	// forma de pedir topología al scheduler in-tree.
@@ -41,6 +44,21 @@ var variants = []variant{
 		args: map[string]any{"teams": equalTeams, "reserveAfter": "0s"}},
 	{name: "plugin", config: "config/plugin.yaml", gates: harness.Gates,
 		args: map[string]any{"teams": equalTeams, "reserveAfter": "20s", "reservationTTL": "60s"}},
+	{name: "kueue", system: harness.Kueue},
+	{name: "kueue-rack", system: harness.Kueue, rackConstraint: true},
+	{name: "volcano", system: harness.Volcano, config: "scheduler.conf"},
+	{name: "volcano-rack", system: harness.Volcano, config: "scheduler.conf", rackConstraint: true},
+	{name: "volcano-enqueue", system: harness.Volcano, config: "enqueue.conf"},
+}
+
+func start(ctx context.Context, c *harness.Cluster, v variant, dir string) (*harness.Scheduler, error) {
+	switch v.system {
+	case harness.Kueue:
+		return c.StartKueue(ctx, ".", dir, false)
+	case harness.Volcano:
+		return c.StartVolcano(ctx, ".", dir, v.config)
+	}
+	return c.StartScheduler("bin/gpu-scheduler", v.config, dir, v.gates, v.args)
 }
 
 const (
@@ -120,6 +138,10 @@ func main() {
 		gangs := fs.Int("gangs", 1500, "gangs de 4 pods × 1 GPU")
 		fs.Parse(os.Args[2:])
 		err = scaleAll(ctx, *kubeconfig, *out, pick(*only), *nodes, *gangs)
+	case "share":
+		seeds := fs.String("seeds", "1,2,3", "semillas")
+		fs.Parse(os.Args[2:])
+		err = shareAll(ctx, *kubeconfig, *out, pick(*only), *seeds)
 	case "report":
 		fs.Parse(os.Args[2:])
 		err = report(*out)
@@ -133,7 +155,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "uso: bench run|scale|report [opciones]")
+	fmt.Fprintln(os.Stderr, "uso: bench run|scale|share|report [opciones]")
 	os.Exit(2)
 }
 

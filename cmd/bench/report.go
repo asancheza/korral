@@ -34,20 +34,20 @@ var metrics = []struct {
 	name, format string
 	get          func(result) float64
 }{
-	{"Utilización útil (%)", "%.1f", func(r result) float64 { return 100 * r.UsefulUtilization }},
-	{"GPUs asignadas (%)", "%.1f", func(r result) float64 { return 100 * r.Allocated }},
-	{"Trabajos sin terminar", "%.0f", func(r result) float64 { return float64(r.Unfinished) }},
+	{"Useful utilization (%)", "%.1f", func(r result) float64 { return 100 * r.UsefulUtilization }},
+	{"Allocated GPUs (%)", "%.1f", func(r result) float64 { return 100 * r.Allocated }},
+	{"Unfinished jobs", "%.0f", func(r result) float64 { return float64(r.Unfinished) }},
 	{makespan, "%.0f", func(r result) float64 { return r.Makespan }},
-	{"Espera media (s)", "%.1f", func(r result) float64 { return r.WaitAll.Mean }},
-	{"Espera p95 (s)", "%.1f", func(r result) float64 { return r.WaitAll.P95 }},
-	{"Espera máxima (s)", "%.1f", func(r result) float64 { return r.WaitAll.Max }},
-	{"Espera media, ≤8 GPUs (s)", "%.1f", func(r result) float64 { return r.WaitSmall.Mean }},
-	{"Espera media, ≥64 GPUs (s)", "%.1f", func(r result) float64 { return r.WaitLarge.Mean }},
-	{"Espera media, equipo grande (s)", "%.1f", func(r result) float64 { return r.WaitByTeam["research"].Mean }},
-	{"Espera media, equipo pequeño (s)", "%.1f", func(r result) float64 { return r.WaitByTeam["product"].Mean }},
-	{"Gangs en un solo rack (%)", "%.0f", func(r result) float64 { return 100 * r.SingleRack }},
-	{"Racks de más por gang", "%.2f", func(r result) float64 { return r.ExtraRacks }},
-	{"CPU del scheduler (s)", "%.1f", func(r result) float64 { return r.SchedulerCPUSecs }},
+	{"Mean wait (s)", "%.1f", func(r result) float64 { return r.WaitAll.Mean }},
+	{"p95 wait (s)", "%.1f", func(r result) float64 { return r.WaitAll.P95 }},
+	{"Max wait (s)", "%.1f", func(r result) float64 { return r.WaitAll.Max }},
+	{"Mean wait, ≤8 GPUs (s)", "%.1f", func(r result) float64 { return r.WaitSmall.Mean }},
+	{"Mean wait, ≥64 GPUs (s)", "%.1f", func(r result) float64 { return r.WaitLarge.Mean }},
+	{"Mean wait, large team (s)", "%.1f", func(r result) float64 { return r.WaitByTeam["research"].Mean }},
+	{"Mean wait, small team (s)", "%.1f", func(r result) float64 { return r.WaitByTeam["product"].Mean }},
+	{"Gangs in a single rack (%)", "%.0f", func(r result) float64 { return 100 * r.SingleRack }},
+	{"Extra racks per gang", "%.2f", func(r result) float64 { return r.ExtraRacks }},
+	{"Scheduler CPU (s)", "%.1f", func(r result) float64 { return r.SchedulerCPUSecs }},
 }
 
 // report resume los resultados en Markdown: media y, entre paréntesis, mínimo y
@@ -68,8 +68,13 @@ func report(dir string) error {
 			rule += "---:|"
 		}
 	}
-	fmt.Printf("%s\n%s\n", head, rule)
+	if len(runs) > 0 {
+		fmt.Printf("%s\n%s\n", head, rule)
+	}
 	for _, m := range metrics {
+		if len(runs) == 0 {
+			break
+		}
 		fmt.Printf("| %s |", m.name)
 		for _, v := range variants {
 			rs := byVariant[v.name]
@@ -77,7 +82,7 @@ func report(dir string) error {
 				continue
 			}
 			if m.name == makespan && slices.ContainsFunc(rs, func(r result) bool { return r.Unfinished > 0 }) {
-				fmt.Print(" no termina |")
+				fmt.Print(" does not finish |")
 				continue
 			}
 			var sum float64
@@ -91,11 +96,14 @@ func report(dir string) error {
 		fmt.Println()
 	}
 
+	if err := reportShare(dir); err != nil {
+		return err
+	}
 	scales, err := loadAll[scaleResult](filepath.Join(dir, "scale-*.json"))
 	if err != nil || len(scales) == 0 {
 		return err
 	}
-	fmt.Print("\n| Variante | Nodos | Pods | Segundos | Pods/s | CPU (s) |\n|---|---:|---:|---:|---:|---:|\n")
+	fmt.Print("\n| Variant | Nodes | Pods | Seconds | Pods/s | CPU (s) |\n|---|---:|---:|---:|---:|---:|\n")
 	for _, v := range variants {
 		for _, s := range scales {
 			if s.Variant == v.name {

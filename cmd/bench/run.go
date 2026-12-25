@@ -56,14 +56,32 @@ type tracked struct {
 	nodes                     map[string]string
 }
 
+// trace es lo observado en una ejecución.
+type trace struct {
+	jobs       map[string]*tracked
+	start, end time.Time
+	allocated  float64
+	cpu        time.Duration
+}
+
 func run(ctx context.Context, c *harness.Cluster, v variant, seed uint64, jobs []job, out string) (*result, error) {
+	dir := filepath.Join(out, "logs", fmt.Sprintf("%s-%d", v.name, seed))
+	t, err := execute(ctx, c, v, jobs, dir, jobs[len(jobs)-1].Arrival+grace)
+	if err != nil {
+		return nil, err
+	}
+	return summarize(v, seed, jobs, t.jobs, t.start, t.end, t.allocated, t.cpu), nil
+}
+
+// execute lanza la carga y para cuando terminan todos los trabajos o al llegar a limit.
+func execute(ctx context.Context, c *harness.Cluster, v variant, jobs []job, dir string, limit time.Duration) (*trace, error) {
 	if err := c.Setup(ctx); err != nil {
 		return nil, err
 	}
 	if err := c.CreateNodes(ctx, racks, nodesPerRack, gpusPerNode); err != nil {
 		return nil, err
 	}
-	sched, err := c.StartScheduler("bin/gpu-scheduler", v.config, filepath.Join(out, "logs", fmt.Sprintf("%s-%d", v.name, seed)), v.gates, v.args)
+	sched, err := start(ctx, c, v, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -79,14 +97,14 @@ func run(ctx context.Context, c *harness.Cluster, v variant, seed uint64, jobs [
 	remaining := len(jobs)
 	done := make(chan struct{})
 	lastArrival := jobs[len(jobs)-1].Arrival
-	start := time.Now()
+	begin := time.Now()
 
 	// allocated acumula GPUs × segundos asignadas, se usen o no.
 	var held int
 	var allocated float64
-	last := start
+	last := begin
 	account := func(delta int, at time.Time) {
-		if to := minTime(at, start.Add(lastArrival)); to.After(last) {
+		if to := minTime(at, begin.Add(lastArrival)); to.After(last) {
 			allocated += float64(held) * to.Sub(last).Seconds()
 			last = to
 		}
@@ -138,13 +156,13 @@ func run(ctx context.Context, c *harness.Cluster, v variant, seed uint64, jobs [
 	factory.WaitForCacheSync(ctx.Done())
 
 	mu.Lock()
-	start = time.Now()
-	last = start
+	begin = time.Now()
+	last = begin
 	mu.Unlock()
 	createErrs := make(chan error, len(jobs))
 	for _, j := range jobs {
 		select {
-		case <-time.After(time.Until(start.Add(j.Arrival))):
+		case <-time.After(time.Until(begin.Add(j.Arrival))):
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -163,7 +181,7 @@ func run(ctx context.Context, c *harness.Cluster, v variant, seed uint64, jobs [
 	}
 	select {
 	case <-done:
-	case <-time.After(time.Until(start.Add(lastArrival + grace))):
+	case <-time.After(time.Until(begin.Add(limit))):
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -180,7 +198,7 @@ func run(ctx context.Context, c *harness.Cluster, v variant, seed uint64, jobs [
 	}
 	end := time.Now()
 	account(0, end)
-	return summarize(v, seed, jobs, byName, start, end, allocated, sched.CPUTime()), nil
+	return &trace{jobs: byName, start: begin, end: end, allocated: allocated, cpu: sched.CPUTime()}, nil
 }
 
 func summarize(v variant, seed uint64, jobs []job, byName map[string]*tracked, start, end time.Time, allocated float64, cpu time.Duration) *result {

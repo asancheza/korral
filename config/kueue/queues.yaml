@@ -1,0 +1,67 @@
+# Dos equipos con la mitad del clúster cada uno, que pueden prestarse todo lo
+# que no usen. Sin preemption, como el resto de variantes.
+# El harness sustituye ${GPUS}, ${CPUS} (por equipo) y ${STOP_POLICY}.
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: Topology
+metadata:
+  name: racks
+spec:
+  levels:
+    - nodeLabel: topology.kubernetes.io/rack
+    - nodeLabel: kubernetes.io/hostname
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata:
+  name: gpu
+spec:
+  nodeLabels: {gpu-scheduler/pool: gpu}
+  topologyName: racks
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata:
+  name: research
+spec:
+  cohortName: all
+  stopPolicy: ${STOP_POLICY}
+  namespaceSelector:
+    matchLabels: {kubernetes.io/metadata.name: research}
+  queueingStrategy: BestEffortFIFO
+  fairSharing: {weight: 1}
+  resourceGroups:
+    - coveredResources: [nvidia.com/gpu, cpu]
+      flavors:
+        - name: gpu
+          resources:
+            - {name: nvidia.com/gpu, nominalQuota: ${GPUS}}
+            - {name: cpu, nominalQuota: ${CPUS}}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata:
+  name: product
+spec:
+  cohortName: all
+  stopPolicy: ${STOP_POLICY}
+  namespaceSelector:
+    matchLabels: {kubernetes.io/metadata.name: product}
+  queueingStrategy: BestEffortFIFO
+  fairSharing: {weight: 1}
+  resourceGroups:
+    - coveredResources: [nvidia.com/gpu, cpu]
+      flavors:
+        - name: gpu
+          resources:
+            - {name: nvidia.com/gpu, nominalQuota: ${GPUS}}
+            - {name: cpu, nominalQuota: ${CPUS}}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: LocalQueue
+metadata: {name: team, namespace: research}
+spec: {clusterQueue: research}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: LocalQueue
+metadata: {name: team, namespace: product}
+spec: {clusterQueue: product}

@@ -17,8 +17,11 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/yaml"
@@ -33,9 +36,21 @@ const (
 
 var Namespaces = []string{"research", "product"}
 
+// System es quien decide las colas y la colocación.
+type System string
+
+const (
+	Native  System = ""
+	Kueue   System = "kueue"
+	Volcano System = "volcano"
+)
+
 type Cluster struct {
 	kubernetes.Interface
 	Kubeconfig string
+	// System fija cómo se crean los trabajos; lo cambia el arranque de cada uno.
+	System  System
+	dynamic dynamic.Interface
 }
 
 func Connect(kubeconfig string) (*Cluster, error) {
@@ -44,13 +59,17 @@ func Connect(kubeconfig string) (*Cluster, error) {
 		return nil, err
 	}
 	cfg.QPS, cfg.Burst = 5000, 5000
+	dyn, err := dynamic.NewForConfig(rest.CopyConfig(cfg))
+	if err != nil {
+		return nil, err
+	}
 	// Los protobuf ahorran la mayor parte de la CPU del cliente en la carga.
 	cfg.ContentType = "application/vnd.kubernetes.protobuf"
 	cs, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &Cluster{Interface: cs, Kubeconfig: kubeconfig}, nil
+	return &Cluster{Interface: cs, Kubeconfig: kubeconfig, dynamic: dyn}, nil
 }
 
 // Setup crea los namespaces y las prioridades, y vacía el clúster.
@@ -81,6 +100,9 @@ func (c *Cluster) Setup(ctx context.Context) error {
 // Reset borra trabajos y nodos, y espera a que desaparezcan.
 func (c *Cluster) Reset(ctx context.Context) error {
 	now := metav1.DeleteOptions{GracePeriodSeconds: new(int64)}
+	if err := c.resetExternal(ctx); err != nil {
+		return err
+	}
 	for _, ns := range Namespaces {
 		if err := c.CoreV1().Pods(ns).DeleteCollection(ctx, now, metav1.ListOptions{}); err != nil {
 			return err
@@ -99,8 +121,19 @@ func (c *Cluster) Reset(ctx context.Context) error {
 		}
 		for _, ns := range Namespaces {
 			pods, err := c.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{})
-			if err != nil || len(pods.Items) > 0 {
+			if err != nil {
 				return false, err
+			}
+			for _, p := range pods.Items {
+				// Kueue ya no corre y no quitará los suyos.
+				if len(p.Finalizers) > 0 {
+					if _, err := c.CoreV1().Pods(ns).Patch(ctx, p.Name, types.MergePatchType, noFinalizers, metav1.PatchOptions{}); err != nil && !apierrors.IsNotFound(err) {
+						return false, err
+					}
+				}
+			}
+			if len(pods.Items) > 0 {
+				return false, nil
 			}
 			groups, err := c.SchedulingV1beta1().PodGroups(ns).List(ctx, metav1.ListOptions{})
 			if err != nil || len(groups.Items) > 0 {
@@ -123,10 +156,15 @@ func (c *Cluster) CreateNodes(ctx context.Context, racks, perRack int, gpus int6
 			v1.ResourcePods:   resource.MustParse("110"),
 			GPU:               *resource.NewQuantity(gpus, resource.DecimalSI),
 		}
+		name := NodeName(i/perRack, i%perRack)
 		_, errs[i] = c.CoreV1().Nodes().Create(ctx, &v1.Node{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:        NodeName(i/perRack, i%perRack),
-				Labels:      map[string]string{RackLabel: fmt.Sprintf("r%02d", i/perRack)},
+				Name: name,
+				Labels: map[string]string{
+					RackLabel:        fmt.Sprintf("r%02d", i/perRack),
+					v1.LabelHostname: name,
+					poolLabel:        "gpu",
+				},
 				Annotations: map[string]string{"kwok.x-k8s.io/node": "fake"},
 			},
 			Status: v1.NodeStatus{Capacity: capacity, Allocatable: capacity},
@@ -171,7 +209,12 @@ type Job struct {
 }
 
 func (c *Cluster) CreateJob(ctx context.Context, j Job) error {
-	if !j.Single {
+	if c.System == Volcano {
+		if err := c.createVolcanoGroup(ctx, j); err != nil {
+			return err
+		}
+	}
+	if !j.Single && c.System == Native {
 		pg := &schedulingv1beta1.PodGroup{
 			ObjectMeta: metav1.ObjectMeta{Name: j.Name, Namespace: j.Namespace},
 			Spec: schedulingv1beta1.PodGroupSpec{
@@ -209,7 +252,12 @@ func (c *Cluster) CreateJob(ctx context.Context, j Job) error {
 				}},
 			},
 		}
-		if !j.Single {
+		switch {
+		case c.System == Kueue:
+			kueuePod(pod, j)
+		case c.System == Volcano:
+			volcanoPod(pod, j)
+		case !j.Single:
 			pod.Spec.SchedulingGroup = &v1.PodSchedulingGroup{PodGroupName: &j.Name}
 		}
 		_, errs[i] = c.CoreV1().Pods(j.Namespace).Create(ctx, pod, metav1.CreateOptions{})
@@ -224,104 +272,177 @@ func (c *Cluster) CreateJob(ctx context.Context, j Job) error {
 
 func (c *Cluster) DeleteJob(ctx context.Context, namespace, name string) error {
 	now := metav1.DeleteOptions{GracePeriodSeconds: new(int64)}
+	if c.System == Kueue {
+		if err := c.finishPods(ctx, namespace, name); err != nil {
+			return err
+		}
+	}
 	err := c.CoreV1().Pods(namespace).DeleteCollection(ctx, now, metav1.ListOptions{LabelSelector: JobLabel + "=" + name})
 	if err != nil {
 		return err
 	}
-	err = c.SchedulingV1beta1().PodGroups(namespace).Delete(ctx, name, now)
+	switch c.System {
+	case Kueue: // Kueue borra el Workload al desaparecer los pods.
+		return nil
+	case Volcano:
+		err = c.dynamic.Resource(volcanoGroups).Namespace(namespace).Delete(ctx, name, now)
+	default:
+		err = c.SchedulingV1beta1().PodGroups(namespace).Delete(ctx, name, now)
+	}
 	if apierrors.IsNotFound(err) {
 		return nil
 	}
 	return err
 }
 
-// Scheduler es un proceso gpu-scheduler en el host.
+// Scheduler son los procesos de una variante: normalmente uno, y dos con Kueue
+// o Volcano. Corren en el host.
 type Scheduler struct {
-	cmd  *exec.Cmd
-	done chan struct{}
-	log  *os.File
+	procs []*process
+	log   *os.File
+	// Started es cuándo arrancó el último proceso, el que coloca los pods.
+	Started time.Time
 }
 
-// StartScheduler arranca bin con la configuración base. args se superponen a
-// los del plugin; gates vacío equivale a un kube-scheduler de fábrica.
-func (c *Cluster) StartScheduler(bin, base, dir, gates string, args map[string]any) (*Scheduler, error) {
-	raw, err := os.ReadFile(base)
-	if err != nil {
-		return nil, err
-	}
-	var cfg map[string]any
-	if err := yaml.Unmarshal(raw, &cfg); err != nil {
-		return nil, err
-	}
-	kubeconfig, err := filepath.Abs(c.Kubeconfig)
-	if err != nil {
-		return nil, err
-	}
-	cfg["clientConnection"] = map[string]any{"kubeconfig": kubeconfig, "qps": 5000, "burst": 5000}
-	// El benchmark comprime horas en segundos; con el máximo de fábrica (10 s)
-	// mediríamos sobre todo el backoff. Es igual para todas las variantes.
-	cfg["podInitialBackoffSeconds"], cfg["podMaxBackoffSeconds"] = 1, 1
-	if args != nil {
-		profile := cfg["profiles"].([]any)[0].(map[string]any)
-		target := profile["pluginConfig"].([]any)[0].(map[string]any)["args"].(map[string]any)
-		for k, v := range args {
-			target[k] = v
-		}
-	}
-	out, err := yaml.Marshal(cfg)
-	if err != nil {
-		return nil, err
-	}
+type process struct {
+	cmd  *exec.Cmd
+	done chan struct{}
+}
+
+func newScheduler(dir string) (*Scheduler, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, err
-	}
-	path := filepath.Join(dir, "scheduler.yaml")
-	if err := os.WriteFile(path, out, 0o600); err != nil {
 		return nil, err
 	}
 	log, err := os.OpenFile(filepath.Join(dir, "scheduler.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return nil, err
 	}
+	return &Scheduler{log: log}, nil
+}
+
+func (s *Scheduler) start(bin string, args ...string) error {
+	p := &process{cmd: exec.Command(bin, args...), done: make(chan struct{})}
+	p.cmd.Stdout, p.cmd.Stderr = s.log, s.log
+	s.Started = time.Now()
+	if err := p.cmd.Start(); err != nil {
+		return err
+	}
+	go func() {
+		p.cmd.Wait()
+		close(p.done)
+	}()
+	s.procs = append(s.procs, p)
+	return nil
+}
+
+// StartScheduler arranca bin con la configuración base. args se superponen a
+// los del plugin; gates vacío equivale a un kube-scheduler de fábrica.
+func (c *Cluster) StartScheduler(bin, base, dir, gates string, args map[string]any) (*Scheduler, error) {
+	c.System = Native
+	s, err := newScheduler(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.startKubeScheduler(s, bin, base, dir, gates, args); err != nil {
+		s.Stop()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (c *Cluster) startKubeScheduler(s *Scheduler, bin, base, dir, gates string, args map[string]any) error {
+	kubeconfig, err := filepath.Abs(c.Kubeconfig)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dir, "scheduler.yaml")
+	err = rewrite(base, path, func(cfg map[string]any) {
+		cfg["clientConnection"] = map[string]any{"kubeconfig": kubeconfig, "qps": 5000, "burst": 5000}
+		// El benchmark comprime horas en segundos; con el máximo de fábrica (10 s)
+		// mediríamos sobre todo el backoff. Es igual para todas las variantes.
+		cfg["podInitialBackoffSeconds"], cfg["podMaxBackoffSeconds"] = 1, 1
+		if args != nil {
+			profile := cfg["profiles"].([]any)[0].(map[string]any)
+			target := profile["pluginConfig"].([]any)[0].(map[string]any)["args"].(map[string]any)
+			for k, v := range args {
+				target[k] = v
+			}
+		}
+	})
+	if err != nil {
+		return err
+	}
 	flags := []string{"--config", path, "--secure-port=0"}
 	if gates != "" {
 		flags = append(flags, "--feature-gates="+gates)
 	}
-	s := &Scheduler{cmd: exec.Command(bin, flags...), done: make(chan struct{}), log: log}
-	s.cmd.Stdout, s.cmd.Stderr = log, log
-	if err := s.cmd.Start(); err != nil {
-		return nil, err
-	}
-	go func() {
-		s.cmd.Wait()
-		close(s.done)
-	}()
-	return s, nil
+	return s.start(bin, flags...)
 }
 
-// Alive indica si el proceso sigue en marcha.
+// rewrite copia un YAML aplicándole un cambio.
+func rewrite(from, to string, change func(map[string]any)) error {
+	raw, err := os.ReadFile(from)
+	if err != nil {
+		return err
+	}
+	var cfg map[string]any
+	if err := yaml.Unmarshal(raw, &cfg); err != nil {
+		return err
+	}
+	change(cfg)
+	out, err := yaml.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(to, out, 0o600)
+}
+
+// Alive indica si todos los procesos siguen en marcha.
 func (s *Scheduler) Alive() bool {
+	for _, p := range s.procs {
+		if !p.alive() {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *process) alive() bool {
 	select {
-	case <-s.done:
+	case <-p.done:
 		return false
 	default:
 		return true
 	}
 }
 
+// CPUTime es la CPU de todos los procesos. Solo se conoce cuando terminan.
 func (s *Scheduler) CPUTime() time.Duration {
-	<-s.done
-	return s.cmd.ProcessState.UserTime() + s.cmd.ProcessState.SystemTime()
+	var total time.Duration
+	for _, p := range s.procs {
+		<-p.done
+		total += p.cmd.ProcessState.UserTime() + p.cmd.ProcessState.SystemTime()
+	}
+	return total
 }
 
-// Kill termina el proceso sin darle opción a limpiar, como una caída real.
+// Kill termina los procesos sin darles opción a limpiar, como una caída real.
 func (s *Scheduler) Kill() { s.signal(syscall.SIGKILL) }
 func (s *Scheduler) Stop() { s.signal(syscall.SIGTERM) }
 
 func (s *Scheduler) signal(sig syscall.Signal) {
-	if s.Alive() {
-		s.cmd.Process.Signal(sig)
-		<-s.done
+	for _, p := range s.procs {
+		if p.alive() {
+			p.cmd.Process.Signal(sig)
+		}
+	}
+	for _, p := range s.procs {
+		select {
+		case <-p.done:
+		case <-time.After(20 * time.Second):
+			p.cmd.Process.Kill()
+			<-p.done
+		}
 	}
 	s.log.Close()
 }

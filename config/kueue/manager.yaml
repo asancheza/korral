@@ -1,0 +1,34 @@
+# Kueue v0.21.2. El harness sustituye webhook.certDir por la ruta absoluta.
+apiVersion: config.kueue.x-k8s.io/v1beta2
+kind: Configuration
+health:
+  healthProbeBindAddress: 127.0.0.1:18081
+metrics:
+  bindAddress: "0"
+webhook:
+  port: 19443
+  certDir: .kwok/certs
+leaderElection:
+  leaderElect: false
+controller:
+  groupKindConcurrency: # valores de los manifiestos oficiales
+    Pod: 5
+    Workload.kueue.x-k8s.io: 10
+    LocalQueue.kueue.x-k8s.io: 1
+    ClusterQueue.kueue.x-k8s.io: 1
+    ResourceFlavor.kueue.x-k8s.io: 1
+clientConnection:
+  qps: 5000
+  burst: 5000
+internalCertManagement:
+  enable: false
+featureGates:
+  VisibilityOnDemand: false # necesita un APIService que aquí no se usa
+managedJobsNamespaceSelector:
+  matchExpressions:
+    - {key: kubernetes.io/metadata.name, operator: In, values: [research, product]}
+integrations:
+  frameworks: [pod]
+# Ordena la admisión por la cuota prestada de cada equipo.
+fairSharing:
+  preemptionStrategies: [LessThanOrEqualToFinalShare, LessThanInitialShare]

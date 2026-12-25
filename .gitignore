@@ -2,3 +2,4 @@ bin/
 .kwok/
 *.log
 .kubeconfig*
+results/**/logs/
