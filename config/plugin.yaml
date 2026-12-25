@@ -53,6 +53,13 @@ profiles:
           #   rackWatts: 40000
           #   racks: {r03: 25000}
           #   annotation: korral.io/gpu-watts
+          # Moves small pods to free nodes for a gang. A moved pod starts again.
+          # Zero moves is off.
+          compaction:
+            maxMoves: 0
+            after: 1m
+            interval: 10m
+            annotation: korral.io/movable
           teams:
             - {name: research, namespaces: [research], weight: 2, gpuLimit: 256}
             - {name: product, namespaces: [product], weight: 1}

@@ -37,6 +37,8 @@ type Plugin struct {
 	// lastMiss is the last job tried, if it did not fit. Only the scheduling
 	// cycle uses it.
 	lastMiss string
+	// lastCompaction too.
+	lastCompaction time.Time
 }
 
 var (

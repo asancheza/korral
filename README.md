@@ -454,7 +454,7 @@ PreFilter, `DynamicResources` does not find its state in `PodGroupPostFilter` an
 returns an error, and `DefaultPreemption` does not run. That is why the generator
 never rejects for lack of room or quota: `Filter` does.
 
-## Backfill, health, power, and metrics
+## Backfill, health, power, compaction, and metrics
 
 These are configured in the plugin arguments; `config/plugin.yaml` shows them all.
 
@@ -505,6 +505,30 @@ watts: nothing is measured, and nothing caps what a GPU really draws.
 - Preemption only evicts pods on the candidate node, so it cannot free watts used
   by another node in the rack.
 
+### Compaction
+
+Small jobs scattered over the racks can leave enough free GPUs for a gang but no
+rack where it fits. `compaction.maxMoves` lets Korral evict up to that many pods to
+make the room, choosing the option that moves the fewest GPUs. The freed nodes are
+held for the gang with a normal reservation.
+
+**A moved pod starts again from the beginning**, or from its own checkpoint. Its
+controller creates another pod, which queues like any other: Korral checks that
+there is room for it elsewhere, but does not hold that room. So it is off by default, and:
+
+- Only pods with the annotation `korral.io/movable: "true"` are moved, and only if
+  they have a controller, do not belong to a gang, and their priority is not higher
+  than the gang's.
+- The gang must have waited `after` (1 minute), and there is at most one compaction
+  every `interval` (10 minutes) in the whole cluster.
+- It uses the eviction API, so disruption budgets are respected. All the evictions
+  are tried as a dry run first, and if one is refused nothing is moved.
+- The scheduler needs permission to `create` `pods/eviction`, which the default
+  `system:kube-scheduler` role does not include.
+- It cannot be combined with `power` yet, and it needs a positive `reservationTTL`.
+- On the nodes to free, only GPUs are considered. If the gang does not fit there
+  because of CPU or memory, the pods are moved for nothing.
+
 ### Metrics
 
 Served on the scheduler's own `/metrics`. Labels are teams and fixed values, never
@@ -517,8 +541,9 @@ pods or jobs.
 | `korral_waiting_jobs` | `team`, `reason` | Jobs that did not fit: `quota`, `gpus`, `rack`, `power`, `reservation`, `other` |
 | `korral_reservations_active` | `team` | Active reservations |
 | `korral_reserved_nodes` | | Nodes held by them |
-| `korral_reservations_total` | `outcome` | How they ended: `scheduled`, `expired`, `replaced`, `deleted`, `quota`, `node_lost` |
+| `korral_reservations_total` | `outcome` | How they ended: `scheduled`, `expired`, `replaced`, `deleted`, `quota`, `node_lost`, `move_failed` |
 | `korral_backfilled_pods_total` | `team` | Pods placed on nodes reserved for another job |
+| `korral_moved_pods_total` | `team` | Pods evicted by compaction |
 
 Namespaces without a team are reported as `team="undeclared"`. Waits are
 measured from creation, so a restart does not shorten them; counters start at zero.

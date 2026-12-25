@@ -17,7 +17,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/informers"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/klog/v2"
 	fwk "k8s.io/kube-scheduler/framework"
 	"k8s.io/kubernetes/pkg/scheduler/backend/cache"
@@ -32,11 +34,15 @@ type fakeHandle struct {
 	bound   []*v1.Pod
 	groups  []*schedulingv1beta1.PodGroup
 	woken   []string
+	client  *fake.Clientset
+	events  *events.FakeRecorder
 
 	snapshot fwk.SharedLister
 }
 
 func (h *fakeHandle) SharedInformerFactory() informers.SharedInformerFactory { return h.factory }
+func (h *fakeHandle) ClientSet() kubernetes.Interface                        { return h.client }
+func (h *fakeHandle) EventRecorder() events.EventRecorderLogger              { return h.events }
 func (h *fakeHandle) SnapshotSharedLister() fwk.SharedLister {
 	if h.snapshot == nil {
 		h.snapshot = cache.NewTestSnapshotWithPodGroups(h.bound, h.nodes, h.groups)
@@ -56,11 +62,12 @@ func fakePlugin(t testing.TB, args string, nodes int) (*Plugin, *fakeHandle) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &fakeHandle{factory: informers.NewSharedInformerFactory(fake.NewClientset(), 0)}
+	client := fake.NewClientset()
+	h := &fakeHandle{client: client, factory: informers.NewSharedInformerFactory(client, 0), events: events.NewFakeRecorder(10)}
 	for i := range nodes {
 		h.nodes = append(h.nodes, &v1.Node{
 			ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("n%03d", i), Labels: map[string]string{a.RackLabel: fmt.Sprintf("r%02d", i/8)}},
-			Status:     v1.NodeStatus{Allocatable: v1.ResourceList{v1.ResourceName(a.Resource): resource.MustParse("8")}},
+			Status:     v1.NodeStatus{Allocatable: v1.ResourceList{v1.ResourceName(a.Resource): resource.MustParse("8"), v1.ResourcePods: resource.MustParse("110")}},
 		})
 	}
 	return newPlugin(a, h, klog.Background()), h

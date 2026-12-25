@@ -29,12 +29,13 @@ type reservations struct {
 type outcome string
 
 const (
-	outcomeScheduled outcome = "scheduled"
-	outcomeExpired   outcome = "expired"
-	outcomeReplaced  outcome = "replaced"
-	outcomeDeleted   outcome = "deleted"
-	outcomeQuota     outcome = "quota"
-	outcomeNodeLost  outcome = "node_lost"
+	outcomeScheduled  outcome = "scheduled"
+	outcomeExpired    outcome = "expired"
+	outcomeReplaced   outcome = "replaced"
+	outcomeDeleted    outcome = "deleted"
+	outcomeQuota      outcome = "quota"
+	outcomeNodeLost   outcome = "node_lost"
+	outcomeMoveFailed outcome = "move_failed"
 )
 
 type reservation struct {

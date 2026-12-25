@@ -30,6 +30,8 @@ type Args struct {
 	Backfill bool   `json:"backfill"`
 	Health   Health `json:"health"`
 	Power    Power  `json:"power"`
+	// Compaction moves pods that accept it. It is off by default.
+	Compaction Compaction `json:"compaction"`
 	// Teams defines quotas and weights. A namespace without a team forms its
 	// own, with weight 1 and no limit.
 	Teams []Team `json:"teams"`
@@ -60,6 +62,11 @@ func parseArgs(obj runtime.Object) (*Args, error) {
 			RecoveredAnnotation: "gpumend.io/recovered-at",
 		},
 		Power: Power{Annotation: "korral.io/gpu-watts"},
+		Compaction: Compaction{
+			After:      metav1.Duration{Duration: time.Minute},
+			Interval:   metav1.Duration{Duration: 10 * time.Minute},
+			Annotation: "korral.io/movable",
+		},
 	}
 	if obj != nil {
 		unknown, ok := obj.(*runtime.Unknown)
@@ -92,6 +99,9 @@ func (a *Args) validate() error {
 		return err
 	}
 	if err := a.Power.validate(); err != nil {
+		return err
+	}
+	if err := a.Compaction.validate(a); err != nil {
 		return err
 	}
 	names, namespaces := sets.New[string](), sets.New[string]()

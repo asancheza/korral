@@ -131,7 +131,12 @@ func (pl *Plugin) GeneratePlacements(_ context.Context, _ fwk.PodGroupCycleState
 		if len(out) == 0 {
 			opts.Power = freePower
 			why = gangReason(inventory, gang, opts)
-			pl.maybeReserve(key, pl.teamLabel(group.Namespace), group.CreationTimestamp.Time, priority(pods[0]), inventory, suspects, gang, opts)
+			team, created, prio := pl.teamLabel(group.Namespace), group.CreationTimestamp.Time, priority(pods[0])
+			// Nominated pods are waiting for the victims of preemption to leave.
+			nominated := slices.ContainsFunc(pods, func(p *v1.Pod) bool { return p.Status.NominatedNodeName != "" })
+			if nominated || !pl.maybeCompact(key, team, created, prio, without(unreserved, suspects), gang, required) {
+				pl.maybeReserve(key, team, created, prio, inventory, suspects, gang, opts)
+			}
 		}
 	} else {
 		pl.reservation.release(key, outcomeQuota)

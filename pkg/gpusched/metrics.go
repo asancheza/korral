@@ -46,9 +46,13 @@ var (
 		Name: "korral_backfilled_pods_total",
 		Help: "Pods bound to a node reserved for another gang because they end in time.",
 	}, []string{"team"})
+	movedPods = metrics.NewCounterVec(&metrics.CounterOpts{
+		Name: "korral_moved_pods_total",
+		Help: "Pods evicted by compaction to make room for a gang.",
+	}, []string{"team"})
 
 	registerMetrics = sync.OnceFunc(func() {
-		legacyregistry.MustRegister(waitSeconds, jobRacks, waitingJobs, reservationsActive, reservedNodes, reservationsTotal, backfilledPods)
+		legacyregistry.MustRegister(waitSeconds, jobRacks, waitingJobs, reservationsActive, reservedNodes, reservationsTotal, backfilledPods, movedPods)
 	})
 )
 
